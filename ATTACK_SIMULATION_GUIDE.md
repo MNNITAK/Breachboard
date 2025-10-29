@@ -5,7 +5,10 @@ Complete end-to-end cyber attack simulation system with AI-powered architecture 
 
 ## 🏗️ Architecture
 
+
 ```
+
+
 ┌─────────────────────────────────────────────────────────────────┐
 │                     Frontend (Next.js + React)                   │
 │  ┌────────────────┐  ┌──────────────┐  ┌─────────────────────┐ │

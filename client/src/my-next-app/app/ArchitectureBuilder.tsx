@@ -11,6 +11,9 @@ import { FlowCanvasWrapper } from './components/flow/FlowCanvas';
 import { AttackSimulationModal } from './components/AttackSimulationModal';
 import { ComparisonView } from './components/ComparisonView';
 import { ArchitectureVersioning } from './components/ArchitectureVersioning';
+import { HealingModal, HealingResult } from './components/healing/HealingModal';
+import { HealingComparisonView } from './components/healing/HealingComparisonView';
+import { AISuggestionModal } from './components/ai-suggestion/AISuggestionModal';
 import { Button } from './components/ui/button';
 import { CustomNodeData, CustomEdgeData, Architecture, ArchitectureMetadata } from './types';
 import { ConfiguredAttack, SuggestedArchitecture } from './types/attack';
@@ -28,6 +31,8 @@ interface ToolbarProps {
   onExport: () => void;
   onClear: () => void;
   onAttackSimulation: () => void;
+  onHeal: () => void;
+  onAISuggestion: () => void;
   onVersionHistory: () => void;
   hasNodes: boolean;
   architectureName: string;
@@ -40,6 +45,8 @@ const Toolbar: React.FC<ToolbarProps> = ({
   onExport,
   onClear,
   onAttackSimulation,
+  onHeal,
+  onAISuggestion,
   onVersionHistory,
   hasNodes,
   architectureName,
@@ -98,10 +105,27 @@ const Toolbar: React.FC<ToolbarProps> = ({
         <Button
           variant="outline"
           size="sm"
+          onClick={onAISuggestion}
+          className="border-purple-600 bg-purple-600/10 text-purple-400 hover:bg-purple-600 hover:text-white"
+        >
+          🤖 AI Suggestion
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onClick={onAttackSimulation}
           className="border-red-600 bg-red-600/10 text-red-400 hover:bg-red-600 hover:text-white"
         >
           ⚡ Cyber Attacks
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onHeal}
+          disabled={!hasNodes}
+          className="border-green-600 bg-green-600/10 text-green-400 hover:bg-green-600 hover:text-white disabled:opacity-50"
+        >
+          🩹 Heal Architecture
         </Button>
         <div className="h-6 w-px bg-gray-600 mx-2"></div>
         <Button
@@ -243,9 +267,13 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   selectedEdge,
   onPropertyUpdate
 }) => {
-  // Local form state for properties
+  // Local form state for node properties
   const [formData, setFormData] = useState<Record<string, any>>({});
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  // Local form state for edge properties
+  const [edgeFormData, setEdgeFormData] = useState<Record<string, any>>({});
+  const [edgeHasUnsavedChanges, setEdgeHasUnsavedChanges] = useState(false);
 
   // Initialize form data when selectedNode changes
   React.useEffect(() => {
@@ -254,6 +282,14 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       setHasUnsavedChanges(false);
     }
   }, [selectedNode?.id]); // Only reset when node ID changes
+
+  // Initialize edge form data when selectedEdge changes
+  React.useEffect(() => {
+    if (selectedEdge) {
+      setEdgeFormData(selectedEdge.data || {});
+      setEdgeHasUnsavedChanges(false);
+    }
+  }, [selectedEdge?.id]);
 
   // Handle form field changes
   const handleFormChange = (key: string, value: any) => {
@@ -410,18 +446,6 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   }
 
   if (selectedEdge) {
-    // Edge form state
-    const [edgeFormData, setEdgeFormData] = useState<Record<string, any>>({});
-    const [edgeHasUnsavedChanges, setEdgeHasUnsavedChanges] = useState(false);
-
-    // Initialize edge form data
-    React.useEffect(() => {
-      if (selectedEdge) {
-        setEdgeFormData(selectedEdge.data || {});
-        setEdgeHasUnsavedChanges(false);
-      }
-    }, [selectedEdge?.id]);
-
     // Handle edge form changes
     const handleEdgeFormChange = (key: string, value: any) => {
       setEdgeFormData(prev => ({
@@ -640,6 +664,14 @@ export default function ArchitectureBuilder() {
   const [isComparisonViewOpen, setIsComparisonViewOpen] = useState(false);
   const [suggestedArchitecture, setSuggestedArchitecture] = useState<SuggestedArchitecture | null>(null);
   const [originalArchitecture, setOriginalArchitecture] = useState<{nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]} | null>(null);
+  
+  // Healing modal state
+  const [isHealingModalOpen, setIsHealingModalOpen] = useState(false);
+  const [isHealingComparisonOpen, setIsHealingComparisonOpen] = useState(false);
+  const [healingResult, setHealingResult] = useState<HealingResult | null>(null);
+  
+  // AI Suggestion modal state
+  const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
   
   // Versioning modal state
   const [isVersioningModalOpen, setIsVersioningModalOpen] = useState(false);
@@ -916,6 +948,63 @@ export default function ArchitectureBuilder() {
     setIsVersioningModalOpen(false);
     alert(`✅ Loaded version: ${version.name}`);
   }, []);
+  
+  // Handle AI-generated architecture
+  const handleAIArchitectureGenerated = useCallback((architecture: any) => {
+    console.log('AI Generated Architecture:', architecture);
+    
+    // Convert AI architecture to React Flow format
+    const newNodes: Node<CustomNodeData>[] = architecture.nodes.map((node: any) => {
+      const componentType = node.properties?.component_type || node.type || 'server';
+      const componentConfig = getComponentByType(componentType);
+      
+      return {
+        id: node.id,
+        type: 'custom',
+        position: node.position || { x: Math.random() * 500, y: Math.random() * 400 },
+        data: {
+          id: node.id,
+          type: 'custom',
+          component_type: componentType,
+          name: node.name,
+          icon: componentConfig?.icon || '📦',
+          description: node.properties?.description || componentConfig?.description || '',
+          properties: node.properties || {},
+          category: node.properties?.tier || 'infrastructure',
+          configured: true
+        } as CustomNodeData
+      };
+    });
+    
+    const newEdges: Edge<CustomEdgeData>[] = architecture.connections.map((conn: any) => ({
+      id: conn.id,
+      source: conn.source,
+      target: conn.target,
+      type: 'custom',
+      data: {
+        id: conn.id,
+        type: conn.type || 'connection',
+        properties: conn.properties || {},
+        protocol: conn.properties?.protocol || 'TCP',
+        encrypted: conn.properties?.encrypted || false
+      } as CustomEdgeData
+    }));
+    
+    // Update canvas
+    setNodes(newNodes);
+    setEdges(newEdges);
+    
+    // Update architecture name
+    setArchitectureName(architecture.metadata?.company_name || 'AI Generated Architecture');
+    
+    // Auto-save after generation
+    setTimeout(() => {
+      handleSave();
+    }, 500);
+    
+    alert(`✅ Generated ${newNodes.length} components and ${newEdges.length} connections!`);
+  }, [handleSave]);
+
 
   // Clear canvas
   const handleClear = useCallback(() => {
@@ -938,6 +1027,8 @@ export default function ArchitectureBuilder() {
         onExport={handleExport}
         onClear={handleClear}
         onAttackSimulation={() => setIsAttackModalOpen(true)}
+        onHeal={() => setIsHealingModalOpen(true)}
+        onAISuggestion={() => setIsAISuggestionModalOpen(true)}
         onVersionHistory={() => setIsVersioningModalOpen(true)}
         hasNodes={nodes.length > 0}
         architectureName={architectureName}
@@ -1012,6 +1103,89 @@ export default function ArchitectureBuilder() {
           currentNodes={nodes}
           currentEdges={edges}
           onLoadVersion={handleLoadVersion}
+        />
+      )}
+
+      {/* Healing Modal - Client only */}
+      {isClient && (
+        <HealingModal
+          isOpen={isHealingModalOpen}
+          onClose={() => setIsHealingModalOpen(false)}
+          architecture={{ nodes, edges }}
+          onHealingComplete={(result) => {
+            setHealingResult(result);
+            setIsHealingModalOpen(false);
+            setIsHealingComparisonOpen(true);
+          }}
+        />
+      )}
+
+      {/* AI Suggestion Modal - Client only */}
+      {isClient && (
+        <AISuggestionModal
+          isOpen={isAISuggestionModalOpen}
+          onClose={() => setIsAISuggestionModalOpen(false)}
+          onArchitectureGenerated={handleAIArchitectureGenerated}
+        />
+      )}
+
+      {/* Healing Comparison View - Client only */}
+      {isClient && isHealingComparisonOpen && healingResult && (
+        <HealingComparisonView
+          healingResult={healingResult}
+          originalArchitecture={{ nodes, edges }}
+          onAccept={() => {
+            // Convert healed architecture to nodes/edges format
+            const getComponentIcon = (type: string): string => {
+              const icons: Record<string, string> = {
+                waf: '🛡️', firewall: '🔥', ids_ips: '🚨', vpn_gateway: '🔐',
+                load_balancer: '⚖️', web_server: '🌐', database: '🗄️', siem: '🔍',
+                user_device: '💻', application_server: '💼', api_gateway: '🚪'
+              };
+              return icons[type] || '📦';
+            };
+
+            const healedNodes: Node<CustomNodeData>[] = healingResult.healed_architecture.nodes.map((node: any, idx: number) => ({
+              id: node.id,
+              type: 'custom',
+              position: node.position || { x: (idx % 3) * 200 + 100, y: Math.floor(idx / 3) * 150 + 100 },
+              data: {
+                id: node.id,
+                type: node.component_type,
+                component_type: node.component_type,
+                name: node.name || node.component_type,
+                icon: getComponentIcon(node.component_type),
+                category: node.category || 'security',
+                description: `Secured ${node.component_type}`,
+                properties: node.properties || {}
+              }
+            }));
+
+            const healedEdges: Edge<CustomEdgeData>[] = healingResult.healed_architecture.connections.map((conn: any) => ({
+              id: conn.id,
+              source: conn.source,
+              target: conn.target,
+              type: conn.type || 'default',
+              data: {
+                id: conn.id,
+                type: conn.type || 'default'
+              }
+            }));
+
+            setNodes(healedNodes);
+            setEdges(healedEdges);
+            setIsHealingComparisonOpen(false);
+            
+            // Save as new version
+            handleSave();
+          }}
+          onReject={() => {
+            setIsHealingComparisonOpen(false);
+            setHealingResult(null);
+          }}
+          onClose={() => {
+            setIsHealingComparisonOpen(false);
+          }}
         />
       )}
     </div>
