@@ -3,8 +3,8 @@ import { Request, Response } from "express";
 import { generateOtp, saveOtp, verifyOtp } from "../utils/otpStore";
 import jwt from "jsonwebtoken";
 import { v4 as uuidv4 } from "uuid";
+import { User } from "../models/User";
 
-import Owner from "../models/Owner";
 import crypto from "crypto";
 
 const JWT_SECRET = process.env.JWT_SECRET || "super_secret_key_dev";
@@ -87,25 +87,52 @@ export const _debugOwnerCompanies = (_req: Request, res: Response) => {
 
 export const ownerSignup = async (req: Request, res: Response) => {
     try {
-      const { email, name, companyName, otp } = req.body;
+      const { name, email, companyName, otp } = req.body;
   
-      // Step 1: Verify OTP
-      const isValid = verifyOtp(email, otp);
-      if (!isValid) return res.status(401).json({ message: "Invalid or expired OTP" });
+      if (!name || !email || !companyName || !otp) {
+        return res.status(400).json({ message: "All fields are required" });
+      }
   
-      // Step 2: Generate unique referral code
-      const referralCode = crypto.randomBytes(3).toString("hex").toUpperCase();
+      // 1️⃣ Verify OTP first
+      const isValidOtp = verifyOtp(email, otp);
+      if (!isValidOtp) {
+        return res.status(401).json({ message: "Invalid or expired OTP" });
+      }
   
-      // Step 3: Create owner in DB
-      const owner = new Owner({ name, email, companyName, referralCode });
-      await owner.save();
+      // 2️⃣ Check if owner already exists
+      const existingUser = await User.findOne({ email });
+      if (existingUser) {
+        return res.status(400).json({ message: "Owner already registered" });
+      }
   
-      // Step 4: Create JWT
-      const token = jwt.sign({ ownerId: owner._id }, JWT_SECRET, { expiresIn: "1h" });
+      // 3️⃣ Generate a unique company code
+      const companyCode = uuidv4().replace(/-/g, "").slice(0, 6).toUpperCase();
   
-      res.status(201).json({ message: "Owner signup successful", token, referralCode });
-    } catch (err) {
-      console.error("Signup error:", err);
-      res.status(500).json({ message: "Server error" });
+      // 4️⃣ Create owner user in DB
+      const newOwner = new User({
+        name,
+        email,
+        role: "owner",
+        companyName,
+        companyCode,
+      });
+  
+      await newOwner.save();
+  
+      // 5️⃣ Generate JWT
+      const token = jwt.sign(
+        { email, role: "owner", companyCode },
+        JWT_SECRET,
+        { expiresIn: "2h" }
+      );
+  
+      return res.status(201).json({
+        message: "Owner registered successfully",
+        token,
+        companyCode,
+      });
+    } catch (error) {
+      console.error("❌ Owner signup error:", error);
+      return res.status(500).json({ message: "Internal Server Error" });
     }
   };
