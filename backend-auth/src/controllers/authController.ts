@@ -8,7 +8,7 @@ const JWT_SECRET = process.env.JWT_SECRET || "super_secret_key_dev";
 
 // Simple in-memory mapping of owner email -> companyCode
 // (Later this will be persisted in DB.)
-const ownerCompanyMap = new Map<string, string>();
+export const ownerCompanyMap = new Map<string, string>();
 
 /**
  * POST /auth/request-otp
