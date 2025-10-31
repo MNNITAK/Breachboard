@@ -4,6 +4,9 @@ import { generateOtp, saveOtp, verifyOtp } from "../utils/otpStore";
 import jwt from "jsonwebtoken";
 import { v4 as uuidv4 } from "uuid";
 
+import Owner from "../models/Owner";
+import crypto from "crypto";
+
 const JWT_SECRET = process.env.JWT_SECRET || "super_secret_key_dev";
 
 // Simple in-memory mapping of owner email -> companyCode
@@ -80,3 +83,29 @@ export const _debugOwnerCompanies = (_req: Request, res: Response) => {
   const items = Array.from(ownerCompanyMap.entries()).map(([email, code]) => ({ email, code }));
   res.json({ count: items.length, items });
 };
+
+
+export const ownerSignup = async (req: Request, res: Response) => {
+    try {
+      const { email, name, companyName, otp } = req.body;
+  
+      // Step 1: Verify OTP
+      const isValid = verifyOtp(email, otp);
+      if (!isValid) return res.status(401).json({ message: "Invalid or expired OTP" });
+  
+      // Step 2: Generate unique referral code
+      const referralCode = crypto.randomBytes(3).toString("hex").toUpperCase();
+  
+      // Step 3: Create owner in DB
+      const owner = new Owner({ name, email, companyName, referralCode });
+      await owner.save();
+  
+      // Step 4: Create JWT
+      const token = jwt.sign({ ownerId: owner._id }, JWT_SECRET, { expiresIn: "1h" });
+  
+      res.status(201).json({ message: "Owner signup successful", token, referralCode });
+    } catch (err) {
+      console.error("Signup error:", err);
+      res.status(500).json({ message: "Server error" });
+    }
+  };
