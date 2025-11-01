@@ -1,20 +1,30 @@
 import { Request, Response } from "express";
-import { ownerCompanyMap } from "../controllers/authController"; 
+import Company from "../models/Company";
 
-export const verifyReferralCode = (req: Request, res: Response) => {
-  const { referralCode } = req.body;
-  if (!referralCode) return res.status(400).json({ message: "Referral code required" });
+// POST /auth/verify-referral
+export const verifyReferralCode = async (req: Request, res: Response) => {
+  try {
+    const { referralCode } = req.body;
 
-  // Search if this referral code exists for any owner
-  const ownerEmail = Array.from(ownerCompanyMap.entries())
-    .find(([_, code]) => code === referralCode)?.[0];
+    if (!referralCode) {
+      return res.status(400).json({ message: "Referral code required" });
+    }
 
-  if (!ownerEmail) {
-    return res.status(404).json({ message: "Invalid referral code" });
+    // Look up the company by its unique code
+    const company = await Company.findOne({ companyCode: referralCode });
+
+    if (!company) {
+      return res.status(404).json({ message: "Invalid referral code" });
+    }
+
+    // If found, respond with the owner’s email (and optionally company name)
+    return res.status(200).json({
+      message: "Referral code valid",
+      ownerEmail: company.ownerEmail,
+      companyName: company.name,
+    });
+  } catch (error) {
+    console.error("❌ Error verifying referral code:", error);
+    return res.status(500).json({ message: "Internal Server Error" });
   }
-
-  return res.status(200).json({
-    message: "Referral code valid",
-    ownerEmail,
-  });
 };
