@@ -3,14 +3,15 @@ import mongoose, { Schema, Document } from "mongoose";
 
 export interface IOtp extends Document {
   email: string;
-  code: string;
-  createdAt: Date;
+  otp: string; // should store hashed OTP
+  expiresAt: number;
 }
 
 const otpSchema = new Schema<IOtp>({
-  email: { type: String, required: true },
-  code: { type: String, required: true },
-  createdAt: { type: Date, default: Date.now, expires: 300 }, // auto-delete after 5 mins
+  email: { type: String, required: true, unique: true },
+  otp: { type: String, required: true },
+  expiresAt: { type: Number, required: true },
 });
 
-export default mongoose.model<IOtp>("Otp", otpSchema);
+const Otp = mongoose.model<IOtp>("Otp", otpSchema);
+export default Otp;
