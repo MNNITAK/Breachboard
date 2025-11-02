@@ -7,6 +7,8 @@ import Company from "../models/Company";
 import crypto from "crypto";
 import Otp from "../models/Otp";
 
+import { sendEmail } from "../utils/sendEmail";
+
 const JWT_SECRET = process.env.JWT_SECRET || "super_secret_key_dev";
 
 // Generate random 6-digit OTP
@@ -22,11 +24,18 @@ export const requestOtp = async (req: Request, res: Response) => {
     const { email } = req.body;
     if (!email) return res.status(400).json({ message: "Email required" });
 
+    console.log("📨 Sending OTP to:", email);
+
     const otp = generateOtp();
 
     // Hash OTP before saving
     const hashedOtp = crypto.createHash("sha256").update(otp).digest("hex");
 
+    await sendEmail({
+        to: email,
+        subject: "Your OTP Code",
+        text: `Your OTP is: ${otp}`,
+      });
     // Remove existing OTP if any
     await Otp.deleteOne({ email });
 

@@ -43,7 +43,7 @@ const OtpVerification: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex justify-center items-center bg-gradient-to-br from-gray-900 via-gray-950 to-black text-white">
+    <div className="min-h-screen flex justify-center items-center bg-linear-to-br from-gray-900 via-gray-950 to-black text-white">
       <form
         onSubmit={handleVerify}
         className="bg-gray-900/80 p-8 rounded-2xl shadow-lg space-y-5 w-80 border border-gray-800"
