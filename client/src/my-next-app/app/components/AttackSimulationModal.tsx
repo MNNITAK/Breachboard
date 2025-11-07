@@ -366,6 +366,8 @@ const AttackParameterInput: React.FC<AttackParameterInputProps> = ({
         </select>
       );
 
+
+    
     case 'boolean':
       const boolParam = parameter as any;
       return (

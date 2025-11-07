@@ -13,6 +13,7 @@ interface HealingModalProps {
   onHealingComplete: (result: HealingResult) => void;
 }
 
+
 export interface HealingResult {
   healing_summary: {
     original_architecture_id: string;
@@ -75,6 +76,8 @@ export interface HealingResult {
 }
 
 type HealingStage = 'idle' | 'analyzing' | 'generating' | 'complete' | 'error';
+
+
 
 export const HealingModal: React.FC<HealingModalProps> = ({
   isOpen,
@@ -148,7 +151,7 @@ export const HealingModal: React.FC<HealingModalProps> = ({
       setProgress(90);
       setStatusMessage('📊 Preparing vulnerability report...');
 
-      await new Promise(resolve => setTimeout(resolve, 500));
+      await new Promise(resolve => setTimeout(resolve, 100));
 
       setProgress(100);
       setStatusMessage('✅ Healing complete!');
@@ -163,6 +166,10 @@ export const HealingModal: React.FC<HealingModalProps> = ({
       setStatusMessage('❌ Healing failed');
     }
   };
+
+
+
+  //get the pdf data from the healing function itself...do not call the whole process again
 
   const downloadPdfReport = async () => {
     try {
@@ -508,3 +515,4 @@ export const HealingModal: React.FC<HealingModalProps> = ({
     </div>
   );
 };
+

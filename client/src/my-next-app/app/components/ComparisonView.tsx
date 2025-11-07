@@ -35,22 +35,51 @@ export const ComparisonView: React.FC<ComparisonViewProps> = ({
   if (!isOpen) return null;
 
   // Convert suggested architecture to React Flow format
-  const correctedNodes: Node<CustomNodeData>[] = suggestedArchitecture.new_architecture.components.map((comp: any, index) => ({
-    id: comp.id || `node-${index}`,
-    type: 'custom',
-    position: comp.position || { x: index * 200, y: 200 },
-    data: {
-      type: comp.type || 'server',
-      properties: comp.properties || {},
-    } as CustomNodeData,
-  }));
+  const correctedNodes: Node<CustomNodeData>[] = suggestedArchitecture.new_architecture.components.map((comp: any, index) => {
+    // Get component icon based on type
+    const getComponentIcon = (type: string): string => {
+      const icons: Record<string, string> = {
+        waf: '🛡️', firewall: '🔥', ids_ips: '🚨', vpn_gateway: '🔐',
+        load_balancer: '⚖️', web_server: '🌐', database: '🗄️', siem: '🔍',
+        user_device: '💻', application_server: '💼', api_gateway: '🚪',
+        cache_server: '📦', file_storage: '📁', backup_server: '💿'
+      };
+      return icons[type] || '🔧';
+    };
+
+    return {
+      id: comp.id || `node-${index}`,
+      type: 'custom',
+      position: comp.position || { x: (index % 3) * 250 + 100, y: Math.floor(index / 3) * 150 + 100 },
+      data: {
+        id: comp.id || `node-${index}`,
+        type: comp.type || 'server',
+        component_type: comp.type || comp.component_type || 'server',
+        name: comp.name || comp.label || comp.component_type || `${comp.type || 'Server'} ${index + 1}`,
+        icon: getComponentIcon(comp.type || comp.component_type || 'server'),
+        description: comp.description || `Secured ${comp.type || 'component'}`,
+        category: comp.category || 'security',
+        properties: comp.properties || {},
+        configured: true
+      } as CustomNodeData,
+    };
+  });
 
   const correctedEdges: Edge<CustomEdgeData>[] = suggestedArchitecture.new_architecture.connections.map((conn: any, index) => ({
     id: conn.id || `edge-${index}`,
     source: conn.source,
     target: conn.target,
-    type: 'custom',
-    data: {} as CustomEdgeData,
+    type: 'default',
+    animated: true,
+    style: {
+      stroke: 'url(#edge-gradient)',
+      strokeWidth: 2
+    },
+    data: {
+      id: conn.id || `edge-${index}`,
+      type: conn.type || 'network',
+      properties: conn.properties || {}
+    } as CustomEdgeData,
   }));
 
   const changeSummary = suggestedArchitecture.change_summary;

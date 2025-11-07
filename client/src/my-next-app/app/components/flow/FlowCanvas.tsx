@@ -42,6 +42,9 @@ interface FlowCanvasProps {
   updateEdgeRef?: React.MutableRefObject<((edgeId: string, data: Partial<CustomEdgeData>) => void) | null>;
 }
 
+
+
+
 /**
  * Main Flow Canvas Component
  */
@@ -92,6 +95,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     }
   }, [externalEdges]);
 
+
+
+
   // Define custom node types
   const nodeTypes = useMemo(() => ({
     custom: CustomNodeComponent
@@ -99,10 +105,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   // Handle node connection
   const onConnect: OnConnect = useCallback((connection: Connection) => {
-    console.log('Attempting to connect:', connection);
+    console.log('✅ Connection attempt:', connection);
     
     if (!connection.source || !connection.target) {
-      console.log('Missing source or target');
+      console.log('❌ Missing source or target');
       return;
     }
 
@@ -110,17 +116,34 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     const targetNode = nodes.find(n => n.id === connection.target);
 
     if (!sourceNode || !targetNode) {
-      console.log('Could not find source or target node');
+      console.log('❌ Could not find nodes');
       return;
     }
 
-    console.log('Creating connection between:', sourceNode.data.name, 'and', targetNode.data.name);
+    console.log('🔗 Creating connection between:', sourceNode.data.name, 'and', targetNode.data.name);
 
-    // Create new edge (simplified - skip validation for now)
-    const newEdge = createEdge(connection.source, connection.target);
-    console.log('Created edge:', newEdge);
+    // Create new edge with gradient style and flexible bezier curves
+    const newEdge = {
+      id: `edge-${connection.source}-${connection.target}-${Date.now()}`,
+      source: connection.source,
+      target: connection.target,
+      sourceHandle: connection.sourceHandle,
+      targetHandle: connection.targetHandle,
+      type: 'default', // Use default (bezier) for flexible curves
+      animated: true,
+      style: {
+        stroke: 'url(#edge-gradient)',
+        strokeWidth: 2.5
+      },
+      markerEnd: {
+        type: 'arrowclosed',
+        color: 'url(#edge-gradient)'
+      }
+    };
+    
+    console.log('✨ Created edge:', newEdge);
     setEdges(eds => addEdge(newEdge, eds));
-  }, [nodes, edges, setEdges]);
+  }, [nodes, setEdges]);
 
   // Handle node selection
   const handleNodeClick = useCallback((event: React.MouseEvent, node: Node) => {
@@ -146,9 +169,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     onEdgeSelect?.(null);
   }, [onNodeSelect, onEdgeSelect]);
 
+
   // Handle drag over (required for drop)
   const handleDragOver = useCallback((event: React.DragEvent) => {
-    event.preventDefault();
+    event.preventDefault();//without this , drop woudld not working
     event.dataTransfer.dropEffect = 'move';
   }, []);
 
@@ -224,9 +248,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     }
   }, [setEdges, selectedEdgeId, onEdgeSelect]);
 
-  // Handle key press for deletion - DISABLED
+ 
   // const handleKeyDown = useCallback((event: KeyboardEvent) => {
-  //   if (event.key === 'Delete' || event.key === 'Backspace') {
+  //   if (event.key === 'Delete' ) {
   //     if (selectedNodeId) {
   //       handleDeleteNode(selectedNodeId);
   //     } else if (selectedEdgeId) {
@@ -291,15 +315,20 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     }));
   }, [nodes, selectedNodeId]);
 
-  // Update edge selection highlighting
+  // Update edge selection highlighting with gradient animated styling
   const edgesWithSelection = useMemo(() => {
     return edges.map(edge => ({
       ...edge,
       selected: edge.id === selectedEdgeId,
+      type: 'smoothstep', // Use smoothstep for curved edges
+      animated: true, // Enable animation
       style: {
         ...edge.style,
-        stroke: edge.id === selectedEdgeId ? '#3b82f6' : '#6b7280',
-        strokeWidth: edge.id === selectedEdgeId ? 3 : 2
+        stroke: edge.id === selectedEdgeId 
+          ? 'url(#edge-gradient-selected)' 
+          : 'url(#edge-gradient)',
+        strokeWidth: edge.id === selectedEdgeId ? 2.5 : 2,
+        opacity: 0.8
       }
     }));
   }, [edges, selectedEdgeId]);
@@ -314,6 +343,22 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         background: 'linear-gradient(135deg, #0f0f23 0%, #1a1a2e 50%, #16213e 100%)'
       }}
     >
+      {/* SVG Gradient Definitions for Edges */}
+      <svg style={{ position: 'absolute', width: 0, height: 0 }}>
+        <defs>
+          <linearGradient id="edge-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" style={{ stopColor: '#ec4899', stopOpacity: 1 }} />
+            <stop offset="50%" style={{ stopColor: '#8b5cf6', stopOpacity: 1 }} />
+            <stop offset="100%" style={{ stopColor: '#3b82f6', stopOpacity: 1 }} />
+          </linearGradient>
+          <linearGradient id="edge-gradient-selected" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" style={{ stopColor: '#f472b6', stopOpacity: 1 }} />
+            <stop offset="50%" style={{ stopColor: '#a78bfa', stopOpacity: 1 }} />
+            <stop offset="100%" style={{ stopColor: '#60a5fa', stopOpacity: 1 }} />
+          </linearGradient>
+        </defs>
+      </svg>
+
       <ReactFlow
         nodes={nodesWithSelection}
         edges={edgesWithSelection}
@@ -338,25 +383,28 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         nodesDraggable={true}
         nodesConnectable={true}
         elementsSelectable={true}
+        connectOnClick={false}
+        edgesUpdatable={true}
+        edgesFocusable={true}
         style={{
           background: 'transparent'
         }}
         connectionLineStyle={{
-          stroke: '#8b5cf6',
-          strokeWidth: 2,
-          strokeDasharray: '5,5'
+          stroke: 'url(#edge-gradient)',
+          strokeWidth: 2.5
         }}
         defaultEdgeOptions={{
           style: {
-            stroke: '#6366f1',
+            stroke: 'url(#edge-gradient)',
             strokeWidth: 2
           },
-          type: 'smoothstep'
+          type: 'smoothstep',
+          animated: true
         }}
       >
         {/* Enhanced Background with grid pattern */}
         <Background 
-          variant={BackgroundVariant.Dots}
+          variant={BackgroundVariant.Dots}//can select the backrgrund type here
           gap={24}
           size={2}
           color="#2d3748"
@@ -490,3 +538,4 @@ export const FlowCanvasWrapper: React.FC<FlowCanvasProps> = (props) => {
     </ReactFlowProvider>
   );
 };
+

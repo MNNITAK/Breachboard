@@ -14,6 +14,10 @@ import { ArchitectureVersioning } from './components/ArchitectureVersioning';
 import { HealingModal, HealingResult } from './components/healing/HealingModal';
 import { HealingComparisonView } from './components/healing/HealingComparisonView';
 import { AISuggestionModal } from './components/ai-suggestion/AISuggestionModal';
+import { TemplateGalleryModal } from './components/templates/TemplateGalleryModal';
+import { SecurityDashboard } from './components/SecurityDashboard';
+import DatabaseTestPanel from './components/DatabaseTestPanel';
+import { ArchitectureTemplate } from './utils/architectureTemplates';
 import { Button } from './components/ui/button';
 import { CustomNodeData, CustomEdgeData, Architecture, ArchitectureMetadata } from './types';
 import { ConfiguredAttack, SuggestedArchitecture } from './types/attack';
@@ -21,6 +25,7 @@ import { useArchitectureStorage } from './utils/architectureStorage';
 import { attackStorage } from './utils/attackStorage';
 import { agentService } from './utils/agentService';
 import { getComponentByType } from './utils/componentRegistry';
+
 
 /**
  * Main application toolbar
@@ -33,7 +38,9 @@ interface ToolbarProps {
   onAttackSimulation: () => void;
   onHeal: () => void;
   onAISuggestion: () => void;
+  onTemplates: () => void;
   onVersionHistory: () => void;
+  onSecurityDashboard: () => void;
   hasNodes: boolean;
   architectureName: string;
   onArchitectureNameChange: (name: string) => void;
@@ -47,7 +54,9 @@ const Toolbar: React.FC<ToolbarProps> = ({
   onAttackSimulation,
   onHeal,
   onAISuggestion,
+  onTemplates,
   onVersionHistory,
+  onSecurityDashboard,
   hasNodes,
   architectureName,
   onArchitectureNameChange
@@ -109,6 +118,23 @@ const Toolbar: React.FC<ToolbarProps> = ({
           className="border-purple-600 bg-purple-600/10 text-purple-400 hover:bg-purple-600 hover:text-white"
         >
           🤖 AI Suggestion
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onTemplates}
+          className="border-cyan-600 bg-cyan-600/10 text-cyan-400 hover:bg-cyan-600 hover:text-white"
+        >
+          📐 Templates
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onSecurityDashboard}
+          disabled={!hasNodes}
+          className="border-blue-600 bg-blue-600/10 text-blue-400 hover:bg-blue-600 hover:text-white disabled:opacity-50"
+        >
+          🔒 Security Analysis
         </Button>
         <Button
           variant="outline"
@@ -662,6 +688,8 @@ export default function ArchitectureBuilder() {
   // Attack simulation modal state
   const [isAttackModalOpen, setIsAttackModalOpen] = useState(false);
   const [isComparisonViewOpen, setIsComparisonViewOpen] = useState(false);
+  const [isAttackLoading, setIsAttackLoading] = useState(false);
+  const [attackLoadingMessage, setAttackLoadingMessage] = useState('');
   const [suggestedArchitecture, setSuggestedArchitecture] = useState<SuggestedArchitecture | null>(null);
   const [originalArchitecture, setOriginalArchitecture] = useState<{nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]} | null>(null);
   
@@ -673,8 +701,16 @@ export default function ArchitectureBuilder() {
   // AI Suggestion modal state
   const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
   
+  // Template Gallery modal state
+  const [isTemplateGalleryOpen, setIsTemplateGalleryOpen] = useState(false);
+  const [loadedTemplateName, setLoadedTemplateName] = useState<string | null>(null);
+  const [showTemplateBadge, setShowTemplateBadge] = useState(false);
+  
   // Versioning modal state
   const [isVersioningModalOpen, setIsVersioningModalOpen] = useState(false);
+  
+  // Security Dashboard state
+  const [isSecurityDashboardOpen, setIsSecurityDashboardOpen] = useState(false);
   
   // Track current work vs loaded architecture
   const [currentWork, setCurrentWork] = useState<{nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]} | null>(null);
@@ -744,14 +780,20 @@ export default function ArchitectureBuilder() {
   }, [selectedNode, selectedEdge]);
 
   // Save architecture
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async() => {
     try {
-      const architecture = storage.convertFlowToArchitecture(
+
+
+      const architecture = await storage.convertFlowToArchitecture(
         nodes as any, 
         edges as any, 
         { company_name: architectureName }
       );
+ 
+      
+
       const id = storage.save(architecture);
+
       alert(`Architecture saved successfully! ID: ${id}`);
     } catch (error) {
       alert('Failed to save architecture: ' + (error as Error).message);
@@ -833,6 +875,10 @@ export default function ArchitectureBuilder() {
   const handleRunAttack = useCallback(async (attack: ConfiguredAttack) => {
     console.log('🎯 Running attack simulation:', attack.attack_id);
     
+    // Start loading state
+    setIsAttackLoading(true);
+    setAttackLoadingMessage('Configuring attack simulation...');
+    
     // Save attack to storage
     attackStorage.saveCurrentAttack(attack);
     
@@ -840,6 +886,8 @@ export default function ArchitectureBuilder() {
     setIsAttackModalOpen(false);
     
     try {
+      setAttackLoadingMessage('Converting architecture format...');
+      
       // Convert React Flow format to Architecture format
       const currentArchitecture: Architecture = {
         metadata: {
@@ -869,6 +917,7 @@ export default function ArchitectureBuilder() {
       };
       
       // Step 1: Validate if attack is possible
+      setAttackLoadingMessage('Validating attack feasibility...');
       console.log('📋 Step 1: Validating attack...');
       const validationResult = await agentService.validateAttack(
         attack,
@@ -878,12 +927,14 @@ export default function ArchitectureBuilder() {
       console.log('✅ Validation result:', validationResult);
       
       if (!validationResult.is_valid) {
+        setIsAttackLoading(false);
         const reason = validationResult.missing_components?.join(', ') || 'Attack is not possible on current architecture';
         alert(`Attack validation completed!\n\n${reason}\n\nNo architecture changes needed.`);
         return;
       }
       
       // Step 2: Get corrected architecture
+      setAttackLoadingMessage('Generating security improvements...');
       console.log('🔧 Step 2: Getting corrected architecture...');
       const correctedArchitecture = await agentService.getCorrectedArchitecture(
         attack,
@@ -893,12 +944,17 @@ export default function ArchitectureBuilder() {
       console.log('✅ Corrected architecture received:', correctedArchitecture);
       
       // Step 3: Show comparison view
+      setAttackLoadingMessage('Preparing comparison view...');
       setOriginalArchitecture({ nodes, edges });
       setSuggestedArchitecture(correctedArchitecture);
+      
+      // End loading and show comparison
+      setIsAttackLoading(false);
       setIsComparisonViewOpen(true);
       
     } catch (error) {
       console.error('❌ Error during attack simulation:', error);
+      setIsAttackLoading(false);
       alert(`Error during attack simulation: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }, [nodes, edges, architectureName]);
@@ -906,14 +962,32 @@ export default function ArchitectureBuilder() {
   // Accept suggested architecture
   const handleAcceptSuggestion = useCallback(() => {
     if (suggestedArchitecture) {
-      // Convert suggested architecture to React Flow format
+      // Helper function to get component icon
+      const getComponentIcon = (type: string): string => {
+        const icons: Record<string, string> = {
+          waf: '🛡️', firewall: '🔥', ids_ips: '🚨', vpn_gateway: '🔐',
+          load_balancer: '⚖️', web_server: '🌐', database: '🗄️', siem: '🔍',
+          user_device: '💻', application_server: '💼', api_gateway: '🚪',
+          cache_server: '📦', file_storage: '📁', backup_server: '💿'
+        };
+        return icons[type] || '🔧';
+      };
+
+      // Convert suggested architecture to React Flow format with proper node data
       const newNodes: Node<CustomNodeData>[] = suggestedArchitecture.new_architecture.components.map((comp: any, index) => ({
         id: comp.id || `node-${index}`,
         type: 'custom',
-        position: comp.position || { x: index * 200, y: 200 },
+        position: comp.position || { x: (index % 3) * 250 + 100, y: Math.floor(index / 3) * 150 + 100 },
         data: {
+          id: comp.id || `node-${index}`,
           type: comp.type || 'server',
+          component_type: comp.type || comp.component_type || 'server',
+          name: comp.name || comp.label || comp.component_type || `${comp.type || 'Server'} ${index + 1}`,
+          icon: getComponentIcon(comp.type || comp.component_type || 'server'),
+          description: comp.description || `Secured ${comp.type || 'component'}`,
+          category: comp.category || 'security',
           properties: comp.properties || {},
+          configured: true
         } as CustomNodeData,
       }));
       
@@ -921,8 +995,17 @@ export default function ArchitectureBuilder() {
         id: conn.id || `edge-${index}`,
         source: conn.source,
         target: conn.target,
-        type: 'custom',
-        data: {} as CustomEdgeData,
+        type: 'default',
+        animated: true,
+        style: {
+          stroke: 'url(#edge-gradient)',
+          strokeWidth: 2
+        },
+        data: {
+          id: conn.id || `edge-${index}`,
+          type: conn.type || 'network',
+          properties: conn.properties || {}
+        } as CustomEdgeData,
       }));
       
       setNodes(newNodes);
@@ -1004,6 +1087,73 @@ export default function ArchitectureBuilder() {
     
     alert(`✅ Generated ${newNodes.length} components and ${newEdges.length} connections!`);
   }, [handleSave]);
+  
+  // Handle template selection
+  const handleTemplateSelect = useCallback((template: ArchitectureTemplate) => {
+    console.log('Template Selected:', template);
+    
+    // Convert template to React Flow format
+    const newNodes: Node<CustomNodeData>[] = template.nodes.map((node) => {
+      const componentConfig = getComponentByType(node.component_type);
+      
+      return {
+        id: node.id,
+        type: 'custom',
+        position: node.position,
+        data: {
+          id: node.id,
+          type: 'custom',
+          component_type: node.component_type,
+          name: node.name,
+          icon: componentConfig?.icon || '📦',
+          description: componentConfig?.description || '',
+          properties: node.properties || {},
+          category: node.tier || 'infrastructure',
+          configured: true
+        } as CustomNodeData
+      };
+    });
+    
+    const newEdges: Edge<CustomEdgeData>[] = template.connections.map((conn) => ({
+      id: conn.id,
+      source: conn.source,
+      target: conn.target,
+      type: 'custom',
+      data: {
+        id: conn.id,
+        type: 'connection',
+        properties: {},
+        protocol: conn.protocol || 'TCP',
+        encrypted: conn.encrypted || false
+      } as CustomEdgeData
+    }));
+    
+    // Update canvas
+    setNodes(newNodes);
+    setEdges(newEdges);
+    
+    // Update architecture name with template name
+    setArchitectureName(template.name);
+    
+    // Show template badge with animation
+    setLoadedTemplateName(template.name);
+    setShowTemplateBadge(true);
+    
+    // Auto-hide badge after 5 seconds
+    setTimeout(() => {
+      setShowTemplateBadge(false);
+    }, 5000);
+    
+    // Close modal
+    setIsTemplateGalleryOpen(false);
+    
+    // Auto-save after loading template
+    setTimeout(() => {
+      handleSave();
+    }, 500);
+    
+    alert(`✅ Loaded ${template.name} template with ${newNodes.length} components!`);
+  }, [handleSave]);
 
 
   // Clear canvas
@@ -1029,7 +1179,9 @@ export default function ArchitectureBuilder() {
         onAttackSimulation={() => setIsAttackModalOpen(true)}
         onHeal={() => setIsHealingModalOpen(true)}
         onAISuggestion={() => setIsAISuggestionModalOpen(true)}
+        onTemplates={() => setIsTemplateGalleryOpen(true)}
         onVersionHistory={() => setIsVersioningModalOpen(true)}
+        onSecurityDashboard={() => setIsSecurityDashboardOpen(true)}
         hasNodes={nodes.length > 0}
         architectureName={architectureName}
         onArchitectureNameChange={setArchitectureName}
@@ -1041,16 +1193,44 @@ export default function ArchitectureBuilder() {
         <ComponentSidebar />
 
         {/* Canvas */}
-        <FlowCanvasWrapper
-          className="flex-1"
-          nodes={nodes}
-          edges={edges}
-          onNodeSelect={setSelectedNode}
-          onEdgeSelect={setSelectedEdge}
-          onArchitectureChange={handleArchitectureChange}
-          updateNodeRef={updateNodeRef}
-          updateEdgeRef={updateEdgeRef}
-        />
+        <div className="flex-1 relative">
+          <FlowCanvasWrapper
+            className="absolute inset-0"
+            nodes={nodes}
+            edges={edges}
+            onNodeSelect={setSelectedNode}
+            onEdgeSelect={setSelectedEdge}
+            onArchitectureChange={handleArchitectureChange}
+            updateNodeRef={updateNodeRef}
+            updateEdgeRef={updateEdgeRef}
+          />
+          
+          {/* Template Loaded Badge - Floating overlay */}
+          {showTemplateBadge && loadedTemplateName && (
+            <div 
+              className="absolute top-8 left-1/2 transform -translate-x-1/2 z-50 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-500"
+            >
+              <div className="relative group">
+                <div className="absolute inset-0 bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 rounded-lg blur opacity-75"></div>
+                <div className="relative px-8 py-4 bg-gray-900 rounded-lg border-2 border-cyan-500 shadow-2xl">
+                  <div className="flex items-center gap-3">
+                    <span className="text-4xl">📐</span>
+                    <div>
+                      <div className="text-xs text-cyan-400 font-semibold tracking-wider uppercase">Template Loaded</div>
+                      <div className="text-lg font-bold text-white">{loadedTemplateName}</div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowTemplateBadge(false)}
+                    className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center text-xs font-bold shadow-lg pointer-events-auto transition-transform hover:scale-110"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Properties panel */}
         <PropertiesPanel
@@ -1080,6 +1260,20 @@ export default function ArchitectureBuilder() {
           nodes={nodes}
           onRunAttack={handleRunAttack}
         />
+      )}
+
+      {/* Attack Loading Modal */}
+      {isAttackLoading && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center">
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-8 max-w-md mx-4 text-center">
+            <div className="text-6xl mb-4 animate-bounce">⚡</div>
+            <h3 className="text-xl font-bold text-white mb-2">Running Attack Simulation</h3>
+            <p className="text-gray-400 mb-6">{attackLoadingMessage}</p>
+            <div className="flex justify-center">
+              <div className="w-8 h-8 border-4 border-red-500 border-t-transparent rounded-full animate-spin"></div>
+            </div>
+          </div>
+        </div>
       )}
       
       {/* Comparison View - Client only */}
@@ -1126,6 +1320,15 @@ export default function ArchitectureBuilder() {
           isOpen={isAISuggestionModalOpen}
           onClose={() => setIsAISuggestionModalOpen(false)}
           onArchitectureGenerated={handleAIArchitectureGenerated}
+        />
+      )}
+      
+      {/* Template Gallery Modal - Client only */}
+      {isClient && (
+        <TemplateGalleryModal
+          isOpen={isTemplateGalleryOpen}
+          onClose={() => setIsTemplateGalleryOpen(false)}
+          onTemplateSelect={handleTemplateSelect}
         />
       )}
 
@@ -1188,6 +1391,43 @@ export default function ArchitectureBuilder() {
           }}
         />
       )}
+
+      {/* Security Dashboard */}
+      {isSecurityDashboardOpen && (
+        <SecurityDashboard
+          architecture={{
+            metadata: {
+              company_name: architectureName,
+              architecture_type: 'cloud',
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              security_level: 'medium',
+              description: 'Current architecture analysis'
+            },
+            nodes: nodes.map(node => ({
+              id: node.id,
+              type: node.data.component_type || node.data.type,
+              category: node.data.category || 'general',
+              name: node.data.name,
+              properties: node.data.properties || {},
+              position: node.position
+            })),
+            connections: edges.map(edge => ({
+              id: edge.id,
+              source: edge.source,
+              target: edge.target,
+              type: edge.type || 'default',
+              properties: edge.data?.properties || {}
+            })),
+            network_zones: []
+          }}
+          isOpen={isSecurityDashboardOpen}
+          onClose={() => setIsSecurityDashboardOpen(false)}
+        />
+      )}
+
+      {/* Database Test Panel - Development Only */}
+      {process.env.NODE_ENV === 'development' && <DatabaseTestPanel />}
     </div>
   );
 }

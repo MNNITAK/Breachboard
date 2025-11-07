@@ -171,6 +171,11 @@ export class ArchitectureStorage {
       // Update or add architecture
       architecturesData[architectureId] = architecture;
       
+      // Save to database as well
+      this.saveToDatabase(architecture, architectureId).catch(error => {
+        console.warn('Failed to save architecture to database:', error);
+      });
+
       // Save to localStorage
       localStorage.setItem(STORAGE_KEYS.ARCHITECTURES, JSON.stringify(architecturesData));
       
@@ -219,6 +224,7 @@ export class ArchitectureStorage {
       return [];
     }
   }
+
 
   /**
    * Delete architecture from localStorage
@@ -407,6 +413,49 @@ export class ArchitectureStorage {
       Array.isArray(architecture.connections) &&
       Array.isArray(architecture.network_zones)
     );
+  }
+
+  /**
+   * Save architecture to database via API
+   */
+  private async saveToDatabase(architecture: Architecture, architectureId: string): Promise<void> {
+    try {
+      console.log('🔍 Saving to database - Architecture data:', {
+        metadata: architecture.metadata,
+        nodesCount: architecture.nodes?.length || 0,
+        connectionsCount: architecture.connections?.length || 0,
+        networkZonesCount: architecture.network_zones?.length || 0,
+        fullArchitecture: architecture
+      });
+
+      const response = await fetch('/api/architectures', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          user_id: 'sample_user_123',
+          architecture_data: architecture,
+          trigger_info: {
+            trigger_type: 'manual_save',
+            notes: 'Saved from architecture builder'
+          }
+        }),
+      });
+
+        console.log("save response",response);
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(`HTTP error! status: ${response.status}, message: ${errorData.error}`);
+      }
+
+      const result = await response.json();
+
+      console.log('✅ Architecture saved to database:', result.data);
+    } catch (error) {
+      console.error('Failed to save architecture to database:', error);
+      throw error;
+    }
   }
 }
 

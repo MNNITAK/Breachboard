@@ -44,6 +44,7 @@ const getComponentIcon = (type: string): string => {
   return icons[type] || '📦';
 };
 
+
 const isSecurityComponent = (type: string): boolean => {
   const securityTypes = ['waf', 'firewall', 'ids_ips', 'vpn_gateway', 'siem', 'certificate_authority', 'dlp_system', 'secrets_manager'];
   return securityTypes.includes(type);

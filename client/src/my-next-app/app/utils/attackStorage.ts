@@ -55,6 +55,8 @@ export class AttackStorage {
     }
   }
 
+
+
   /**
    * Save current attack configuration
    */
@@ -67,6 +69,11 @@ export class AttackStorage {
         JSON.stringify(attack)
       );
       
+      // Save to database as well
+      this.saveAttackToDatabase(attack).catch(error => {
+        console.warn('Failed to save attack to database:', error);
+      });
+
       // Also add to history
       this.addToHistory(attack);
       
@@ -164,6 +171,11 @@ export class AttackStorage {
         JSON.stringify(results)
       );
       
+      // Save to database as well
+      this.saveValidationResultToDatabase(result.attack_id, result).catch((error: any) => {
+        console.warn('Failed to save validation result to database:', error);
+      });
+      
       console.log('✅ Validation result saved:', result.attack_id);
       return true;
     } catch (error) {
@@ -211,6 +223,11 @@ export class AttackStorage {
         ATTACK_STORAGE_KEYS.SUGGESTED_ARCHITECTURES,
         JSON.stringify(suggestions)
       );
+      
+      // Save to database as well
+      this.saveSuggestedArchitectureToDatabase(suggestion).catch((error: any) => {
+        console.warn('Failed to save suggested architecture to database:', error);
+      });
       
       // Update architecture versions
       this.addArchitectureVersion({
@@ -335,6 +352,136 @@ export class AttackStorage {
     } catch (error) {
       console.error('Error clearing attack data:', error);
       return false;
+    }
+  }
+
+  /**
+   * Database API Methods
+   * These methods integrate with the MongoDB backend
+   */
+
+  /**
+   * Save attack to database via API
+   */
+  private async saveAttackToDatabase(attack: ConfiguredAttack): Promise<void> {
+    try {
+      const response = await fetch('/api/attacks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          user_id: 'sample_user_123',
+          configured_attack: attack,
+          target_architecture: {
+            id: 'current_architecture',
+            metadata: {
+              company_name: 'Target Architecture',
+              architecture_type: 'target',
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              security_level: 'medium'
+            },
+            components: [],
+            connections: []
+          },
+          attack_configuration: attack.parameters
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const result = await response.json();
+      console.log('✅ Attack saved to database:', result.data?.attack_session_id);
+    } catch (error) {
+      console.error('Failed to save attack to database:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Save validation result to database via API
+   */
+  private async saveValidationResultToDatabase(
+    attackId: string,
+    validationResult: AttackValidationResult
+  ): Promise<void> {
+    try {
+      const response = await fetch('/api/attacks', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          attack_session_id: `migrated_${attackId}_${Date.now()}`,
+          user_id: 'sample_user_123',
+          validation_result: validationResult,
+          attack_status: 'validation_completed'
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const result = await response.json();
+      console.log('✅ Validation result saved to database');
+    } catch (error) {
+      console.error('Failed to save validation result to database:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Save suggested architecture to database via API
+   */
+  private async saveSuggestedArchitectureToDatabase(
+    suggestion: SuggestedArchitecture
+  ): Promise<void> {
+    try {
+      const response = await fetch('/api/attacks', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          attack_session_id: `migrated_${suggestion.attack_mitigation.attack_id}_${Date.now()}`,
+          user_id: 'sample_user_123',
+          suggested_architecture: suggestion.new_architecture,
+          attack_status: 'suggestion_generated'
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const result = await response.json();
+      console.log('✅ Suggested architecture saved to database');
+    } catch (error) {
+      console.error('Failed to save suggested architecture to database:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get attacks from database via API
+   */
+  public async getAttacksFromDatabase(userId: string = 'sample_user_123'): Promise<any[]> {
+    try {
+      const response = await fetch(`/api/attacks?user_id=${userId}&limit=50`);
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const result = await response.json();
+      return result.data || [];
+    } catch (error) {
+      console.error('Failed to fetch attacks from database:', error);
+      return [];
     }
   }
 }
