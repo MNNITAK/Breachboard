@@ -1401,7 +1401,7 @@ def health_check():
 if __name__ == "__main__":
     print("🚀 Starting InsightX Security Agent API Server...")
     print(f"📡 Model: {GROQ_MODEL}")
-    print(f"🔗 API will be available at: http://localhost:5000")
-    print(f"📖 Docs available at: http://localhost:5000/docs")
+    print(f"🔗 API will be available at: http://localhost:3000")
+    print(f"📖 Docs available at: http://localhost:3000/docs")
     
-    uvicorn.run(app, host="0.0.0.0", port=5000, log_level="info")
+    uvicorn.run(app, host="0.0.0.0", port=3000, log_level="info")
