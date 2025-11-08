@@ -27,7 +27,7 @@ INFO:     Uvicorn running on http://0.0.0.0:5000
 ```
 
 #### 2. Check Backend Health
-Open browser: `http://localhost:5000/health`
+Open browser: `http://localhost:5000/health`[text](../../../../hack_real/repo_check)
 
 Expected response:
 ```json

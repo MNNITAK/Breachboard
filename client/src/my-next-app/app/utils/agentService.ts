@@ -19,7 +19,7 @@ export class AgentService {
 
   private constructor() {
     // Python backend URL
-    this.apiBaseUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || 'http://localhost:5000/api';
+    this.apiBaseUrl = process.env.NEXT_PUBLIC_AGENT_API_URL || 'http://localhost:8080/api';
   }
 
   public static getInstance(): AgentService {

@@ -6,6 +6,9 @@ React component for deploying and managing live container environments
 import React, { useState, useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '../ui/card';
 
+// API Configuration
+const API_BASE_URL = 'http://localhost:8080/api';
+
 interface SandboxEnvironment {
   sandbox_id: string;
   architecture_id: string;
@@ -73,7 +76,7 @@ const VirtualSandboxModal: React.FC<{
     setSandboxStatus('deploying');
 
     try {
-      const response = await fetch('http://localhost:8080/api/sandbox/deploy', {
+      const response = await fetch(`${API_BASE_URL}/sandbox/deploy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -105,13 +108,13 @@ const VirtualSandboxModal: React.FC<{
   // Poll sandbox status
   const pollSandboxStatus = async (sandboxId: string) => {
     try {
-      const response = await fetch(`http://localhost:8080/api/sandbox/${sandboxId}/status`);
+      const response = await fetch(`${API_BASE_URL}/sandbox/${sandboxId}/status`);
       if (response.ok) {
         const status = await response.json();
         setCurrentSandbox(status);
         
         // Get security events
-        const eventsResponse = await fetch(`http://localhost:8080/api/sandbox/${sandboxId}/security-events?limit=10`);
+        const eventsResponse = await fetch(`${API_BASE_URL}/sandbox/${sandboxId}/security-events?limit=10`);
         if (eventsResponse.ok) {
           const eventsData = await eventsResponse.json();
           setSecurityEvents(eventsData.events);
@@ -127,7 +130,7 @@ const VirtualSandboxModal: React.FC<{
     if (!currentSandbox || !selectedAttackType || !selectedTarget) return;
 
     try {
-      const response = await fetch(`http://localhost:8080/api/sandbox/${currentSandbox.sandbox_id}/attack`, {
+            const response = await fetch(`${API_BASE_URL}/sandbox/${currentSandbox.sandbox_id}/attack`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -154,7 +157,7 @@ const VirtualSandboxModal: React.FC<{
     if (!currentSandbox) return;
 
     try {
-      const response = await fetch(`http://localhost:8080/api/sandbox/${currentSandbox.sandbox_id}/attack-scenario`, {
+      const response = await fetch(`${API_BASE_URL}/sandbox/${currentSandbox.sandbox_id}/attack-scenario`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -175,7 +178,7 @@ const VirtualSandboxModal: React.FC<{
   // Poll attack status
   const pollAttackStatus = async (executionId: string) => {
     try {
-      const response = await fetch(`http://localhost:8080/api/attack/${executionId}/status`);
+      const response = await fetch(`${API_BASE_URL}/attack/${executionId}/status`);
       if (response.ok) {
         const status = await response.json();
         
@@ -202,7 +205,7 @@ const VirtualSandboxModal: React.FC<{
     if (!currentSandbox) return;
 
     try {
-      const response = await fetch(`http://localhost:8080/api/sandbox/${currentSandbox.sandbox_id}`, {
+      const response = await fetch(`${API_BASE_URL}/sandbox/${currentSandbox.sandbox_id}`, {
         method: 'DELETE'
       });
 
