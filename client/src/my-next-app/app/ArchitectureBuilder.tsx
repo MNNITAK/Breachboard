@@ -25,6 +25,7 @@ import { useArchitectureStorage } from './utils/architectureStorage';
 import { attackStorage } from './utils/attackStorage';
 import { agentService } from './utils/agentService';
 import { getComponentByType } from './utils/componentRegistry';
+import VirtualSandboxModal from './components/virtual-sandbox/VirtualSandboxModal';
 
 
 /**
@@ -41,6 +42,7 @@ interface ToolbarProps {
   onTemplates: () => void;
   onVersionHistory: () => void;
   onSecurityDashboard: () => void;
+  onVirtualSandbox: () => void;
   hasNodes: boolean;
   architectureName: string;
   onArchitectureNameChange: (name: string) => void;
@@ -57,6 +59,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
   onTemplates,
   onVersionHistory,
   onSecurityDashboard,
+  onVirtualSandbox,
   hasNodes,
   architectureName,
   onArchitectureNameChange
@@ -152,6 +155,15 @@ const Toolbar: React.FC<ToolbarProps> = ({
           className="border-green-600 bg-green-600/10 text-green-400 hover:bg-green-600 hover:text-white disabled:opacity-50"
         >
           🩹 Heal Architecture
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onVirtualSandbox}
+          disabled={!hasNodes}
+          className="border-purple-600 bg-purple-600/10 text-purple-400 hover:bg-purple-600 hover:text-white disabled:opacity-50"
+        >
+          🚀 Virtual Sandbox
         </Button>
         <div className="h-6 w-px bg-gray-600 mx-2"></div>
         <Button
@@ -712,6 +724,9 @@ export default function ArchitectureBuilder() {
   // Security Dashboard state
   const [isSecurityDashboardOpen, setIsSecurityDashboardOpen] = useState(false);
   
+  // Virtual Sandbox modal state
+  const [isVirtualSandboxOpen, setIsVirtualSandboxOpen] = useState(false);
+  
   // Track current work vs loaded architecture
   const [currentWork, setCurrentWork] = useState<{nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]} | null>(null);
   const [isShowingLoadedArchitecture, setIsShowingLoadedArchitecture] = useState(false);
@@ -1182,6 +1197,7 @@ export default function ArchitectureBuilder() {
         onTemplates={() => setIsTemplateGalleryOpen(true)}
         onVersionHistory={() => setIsVersioningModalOpen(true)}
         onSecurityDashboard={() => setIsSecurityDashboardOpen(true)}
+        onVirtualSandbox={() => setIsVirtualSandboxOpen(true)}
         hasNodes={nodes.length > 0}
         architectureName={architectureName}
         onArchitectureNameChange={setArchitectureName}
@@ -1425,6 +1441,36 @@ export default function ArchitectureBuilder() {
           onClose={() => setIsSecurityDashboardOpen(false)}
         />
       )}
+
+      {/* Virtual Cybersecurity Sandbox Modal */}
+      <VirtualSandboxModal
+        isOpen={isVirtualSandboxOpen}
+        onClose={() => setIsVirtualSandboxOpen(false)}
+        architecture={{
+          metadata: {
+            company_name: architectureName || 'Current Architecture',
+            architecture_type: 'web_application',
+            security_level: 'medium',
+            description: 'Current architecture for sandbox testing'
+          },
+          nodes: nodes.map(node => ({
+            id: node.id,
+            type: node.data.component_type || node.data.type,
+            category: node.data.category || 'general',
+            name: node.data.name,
+            properties: node.data.properties || {},
+            position: node.position
+          })),
+          connections: edges.map(edge => ({
+            id: edge.id,
+            source: edge.source,
+            target: edge.target,
+            type: edge.type || 'default',
+            properties: edge.data?.properties || {}
+          })),
+          network_zones: []
+        }}
+      />
 
       {/* Database Test Panel - Development Only */}
       {process.env.NODE_ENV === 'development' && <DatabaseTestPanel />}

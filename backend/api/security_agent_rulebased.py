@@ -458,9 +458,13 @@ def _generate_healed_architecture(original_arch: Dict, assessment: SecurityAsses
     
     # Modify connections to add encryption
     for conn in healed.get("connections", []):
-        if not conn.get("properties", {}).get("encrypted", False):
+        # Initialize properties if not exists
+        if "properties" not in conn:
+            conn["properties"] = {}
+        
+        if not conn["properties"].get("encrypted", False):
             conn["properties"]["encrypted"] = True
-            conn["properties"]["protocol"] = conn.get("properties", {}).get("protocol", "http").replace("http", "https")
+            conn["properties"]["protocol"] = conn["properties"].get("protocol", "http").replace("http", "https")
             modified_connections.append(conn)
     
     # Update metadata

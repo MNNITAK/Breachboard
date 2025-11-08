@@ -29,7 +29,7 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
     setError('');
 
     try {
-      const response = await fetch('http://localhost:5000/api/generate-architecture', {
+      const response = await fetch('http://localhost:8080/api/generate-architecture', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

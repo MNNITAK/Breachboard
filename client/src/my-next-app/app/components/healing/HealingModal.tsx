@@ -118,7 +118,8 @@ export const HealingModal: React.FC<HealingModalProps> = ({
           id: edge.id,
           source: edge.source,
           target: edge.target,
-          type: edge.type || 'default'
+          type: edge.type || 'default',
+          properties: edge.data?.properties || {}
         }))
       };
 
@@ -126,7 +127,7 @@ export const HealingModal: React.FC<HealingModalProps> = ({
       setStatusMessage('🧪 Running all attack simulations...');
 
       // Call backend healing endpoint
-      const response = await fetch('http://localhost:5000/heal', {
+      const response = await fetch('http://localhost:5000/api/heal', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -1,6 +1,7 @@
 """
 InsightX Security Agent API Server
 FastAPI backend for attack validation and architecture correction
+Now includes Virtual Cybersecurity Sandbox for live container testing
 """
 
 from fastapi import FastAPI, HTTPException
@@ -26,11 +27,27 @@ from langchain_core.prompts import PromptTemplate
 from langgraph.graph import StateGraph, END
 from typing import TypedDict
 
+# Virtual Cybersecurity Sandbox imports
+import sys
+import os
+# Add the backend directory to Python path
+backend_dir = os.path.dirname(os.path.dirname(__file__))
+sys.path.insert(0, backend_dir)
+
+try:
+    import sandbox
+    from sandbox.api import setup_sandbox_api
+    SANDBOX_AVAILABLE = True
+    print("✅ Virtual Cybersecurity Sandbox loaded successfully")
+except ImportError as e:
+    print(f"⚠️  Virtual Cybersecurity Sandbox not available: {e}")
+    SANDBOX_AVAILABLE = False
+
 # Configuration
 GROQ_API_KEY = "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"
 GROQ_MODEL = "qwen/qwen3-32b"
 
-app = FastAPI(title="InsightX Security Agent API", version="1.0.0")
+app = FastAPI(title="InsightX Security Agent API with Virtual Sandbox", version="1.0.0")
 
 # Enable CORS for frontend
 app.add_middleware(
@@ -40,6 +57,43 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Setup Virtual Cybersecurity Sandbox API routes
+if SANDBOX_AVAILABLE:
+    try:
+        sandbox_api = setup_sandbox_api(app)
+        print("🚀 Virtual Cybersecurity Sandbox API initialized")
+        
+        # Add sandbox status endpoint to main API
+        @app.get("/api/sandbox-status")
+        async def get_sandbox_status_info():
+            """Check if Virtual Cybersecurity Sandbox is available"""
+            return {
+                "sandbox_available": True,
+                "features": [
+                    "Live container deployment",
+                    "Real attack simulation", 
+                    "Automated defense responses",
+                    "3D network visualization",
+                    "Real-time threat monitoring"
+                ],
+                "status": "operational"
+            }
+            
+    except Exception as e:
+        print(f"❌ Failed to initialize Virtual Cybersecurity Sandbox: {e}")
+        SANDBOX_AVAILABLE = False
+
+# Add fallback endpoint if sandbox not available
+if not SANDBOX_AVAILABLE:
+    @app.get("/api/sandbox-status")
+    async def get_sandbox_status_info():
+        """Sandbox not available status"""
+        return {
+            "sandbox_available": False,
+            "message": "Virtual Cybersecurity Sandbox requires Docker and additional dependencies",
+            "status": "unavailable"
+        }
 
 # ==================== Pydantic Models ====================
 
@@ -1401,7 +1455,7 @@ def health_check():
 if __name__ == "__main__":
     print("🚀 Starting InsightX Security Agent API Server...")
     print(f"📡 Model: {GROQ_MODEL}")
-    print(f"🔗 API will be available at: http://localhost:3000")
-    print(f"📖 Docs available at: http://localhost:3000/docs")
+    print(f"🔗 API will be available at: http://localhost:8080")
+    print(f"📖 Docs available at: http://localhost:8080/docs")
     
-    uvicorn.run(app, host="0.0.0.0", port=3000, log_level="info")
+    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info")
