@@ -1,13 +1,15 @@
 /*
 Virtual Cybersecurity Sandbox - Frontend Component
 React component for deploying and managing live container environments
+ENHANCED with VM Attack Simulation Integration
 */
 
 import React, { useState, useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '../ui/card';
 
-// API Configuration
+// API Configuration - Updated to use both VM Attack and Sandbox APIs
 const API_BASE_URL = 'http://localhost:8080/api';
+const VM_ATTACK_API = 'http://localhost:5000/api'; // Our VM Attack API
 
 interface SandboxEnvironment {
   sandbox_id: string;
@@ -42,6 +44,7 @@ const VirtualSandboxModal: React.FC<{
   onClose: () => void;
   architecture: any;
 }> = ({ isOpen, onClose, architecture }) => {
+  // Existing sandbox state
   const [sandboxStatus, setSandboxStatus] = useState<string>('idle');
   const [currentSandbox, setCurrentSandbox] = useState<SandboxEnvironment | null>(null);
   const [activeAttacks, setActiveAttacks] = useState<AttackExecution[]>([]);
@@ -49,6 +52,84 @@ const VirtualSandboxModal: React.FC<{
   const [isDeploying, setIsDeploying] = useState(false);
   const [selectedAttackType, setSelectedAttackType] = useState('');
   const [selectedTarget, setSelectedTarget] = useState('');
+  
+  // NEW: VM Attack Simulation State
+  const [simulationMode, setSimulationMode] = useState<'sandbox' | 'vm_attack'>('sandbox');
+  const [vmAttackScenarios, setVmAttackScenarios] = useState<any[]>([]);
+  const [selectedVMScenario, setSelectedVMScenario] = useState<any>(null);
+  const [vmAttackConfig, setVmAttackConfig] = useState({
+    intensity: 'medium',
+    stealth_level: 'normal',
+    speed: 'normal',
+    scope: 'multiple_targets'
+  });
+  const [vmAttackActive, setVmAttackActive] = useState(false);
+  const [canvasUpdates, setCanvasUpdates] = useState<any>({});
+  const [vmAttackLoading, setVmAttackLoading] = useState(false);
+
+  // NEW: VM Attack API Functions
+  const loadVMAttackScenarios = async () => {
+    if (!architecture || simulationMode !== 'vm_attack') return;
+    
+    setVmAttackLoading(true);
+    try {
+      const response = await fetch(`${VM_ATTACK_API}/vm-attack-scenarios`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ architecture })
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        setVmAttackScenarios(data.scenarios || []);
+        console.log(`✅ Loaded ${data.scenarios?.length || 0} VM attack scenarios`);
+      } else {
+        console.error('Failed to load VM attack scenarios');
+      }
+    } catch (error) {
+      console.error('Error loading VM attack scenarios:', error);
+    } finally {
+      setVmAttackLoading(false);
+    }
+  };
+
+  const executeVMAttack = async (scenario: any) => {
+    if (!scenario) return;
+    
+    setVmAttackActive(true);
+    setSelectedVMScenario(scenario);
+    
+    try {
+      const response = await fetch(`${VM_ATTACK_API}/vm-attack-execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          architecture,
+          attack_id: scenario.id,
+          config: vmAttackConfig
+        })
+      });
+      
+      if (response.ok) {
+        const result = await response.json();
+        setCanvasUpdates(result.canvas_updates || {});
+        console.log('✅ VM Attack executed:', result);
+      } else {
+        console.error('VM Attack execution failed');
+      }
+    } catch (error) {
+      console.error('Error executing VM attack:', error);
+    } finally {
+      setVmAttackActive(false);
+    }
+  };
+
+  // Load VM scenarios when switching to VM attack mode
+  useEffect(() => {
+    if (simulationMode === 'vm_attack' && isOpen) {
+      loadVMAttackScenarios();
+    }
+  }, [simulationMode, isOpen]);
   const [monitoringEnabled, setMonitoringEnabled] = useState(true);
 
   // Available attack types for manual execution

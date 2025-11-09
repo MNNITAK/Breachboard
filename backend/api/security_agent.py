@@ -2122,6 +2122,55 @@ async def enhanced_validation_with_case_studies(request: ValidationRequest):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+# Attack Storage API Endpoints
+# These endpoints handle attack data persistence for the frontend
+
+@app.post("/api/attacks")
+async def save_attack(attack_data: Dict[str, Any]):
+    """
+    Save attack configuration and results to storage
+    Expected by frontend attackStorage.ts
+    """
+    try:
+        print(f"💾 Saving attack data: {attack_data.get('configured_attack', {}).get('attack_id', 'unknown')}")
+        
+        # For now, return a mock success response
+        # In production, this would save to a real database
+        attack_session_id = f"attack_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        
+        return {
+            "success": True,
+            "data": {
+                "attack_session_id": attack_session_id,
+                "saved_at": datetime.now().isoformat()
+            }
+        }
+        
+    except Exception as e:
+        print(f"❌ Error saving attack: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/attacks")
+async def get_attacks(user_id: str = "sample_user_123", limit: int = 50):
+    """
+    Retrieve attack history for a user
+    Expected by frontend attackStorage.ts
+    """
+    try:
+        print(f"📋 Retrieving attacks for user: {user_id}")
+        
+        # Return mock data for now
+        # In production, this would query a real database
+        return {
+            "success": True,
+            "attacks": [],
+            "total_count": 0
+        }
+        
+    except Exception as e:
+        print(f"❌ Error retrieving attacks: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/health")
 def health_check():
     return {"status": "healthy", "model": GROQ_MODEL}
@@ -2131,5 +2180,4 @@ if __name__ == "__main__":
     print(f"📡 Model: {GROQ_MODEL}")
     print(f"🔗 API will be available at: http://localhost:8080")
     print(f"📖 Docs available at: http://localhost:8080/docs")
-    
     uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info")

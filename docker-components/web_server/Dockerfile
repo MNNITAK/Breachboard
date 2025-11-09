@@ -14,6 +14,14 @@ RUN echo 'server { \
     location / { \
         try_files $uri $uri/ =404; \
     } \
+    location /admin/ { \
+        autoindex on; \
+    } \
+    location /api/ { \
+        add_header Access-Control-Allow-Origin *; \
+        return 200 "{\"status\":\"vulnerable\",\"endpoints\":[\"users\",\"orders\",\"config\"]}"; \
+        add_header Content-Type application/json; \
+    } \
 }' > /etc/nginx/conf.d/default.conf
 
 # Add vulnerable web application
@@ -41,6 +49,6 @@ RUN mkdir -p /var/www/html/admin /var/www/html/uploads
 # Expose vulnerable ports
 EXPOSE 80
 
-# Start nginx in foreground
+# Use the default nginx entrypoint, no custom start script needed
 CMD ["nginx", "-g", "daemon off;"]
 

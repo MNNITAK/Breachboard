@@ -29,7 +29,7 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
     setError('');
 
     try {
-      const response = await fetch('http://localhost:8080/api/generate-architecture', {
+      const response = await fetch('http://localhost:5000/api/generate-architecture', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -42,8 +42,11 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
         throw new Error(errorData.detail || 'Failed to generate architecture');
       }
 
-      const architecture = await response.json();
-      console.log('Generated architecture:', architecture);
+      const result = await response.json();
+      console.log('Generated architecture result:', result);
+      
+      // Extract the architecture from the response wrapper
+      const architecture = result.architecture || result;
       
       onArchitectureGenerated(architecture);
       setPrompt('');
