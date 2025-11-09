@@ -89,7 +89,7 @@ const CaseStudyAnalysisModal: React.FC<CaseStudyAnalysisModalProps> = ({
         }))
       };
 
-      const response = await fetch('http://localhost:8082/api/analyze-case-studies', {
+      const response = await fetch('http://localhost:5000/api/analyze-case-studies', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

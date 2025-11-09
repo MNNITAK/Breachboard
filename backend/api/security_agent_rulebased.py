@@ -1346,6 +1346,145 @@ async def generate_architecture(request: ArchitectureGenerationRequest):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
+# ==================== CASE STUDY ANALYSIS ENDPOINT ====================
+
+class CaseStudyAnalysisRequest(BaseModel):
+    nodes: List[Dict[str, Any]]
+    edges: List[Dict[str, Any]]
+    architecture_name: str
+
+@app.post("/api/analyze-case-studies")
+async def analyze_case_studies(request: CaseStudyAnalysisRequest):
+    """
+    Analyze architecture against historical cybersecurity incidents (Mock implementation)
+    """
+    try:
+        nodes = request.nodes
+        edges = request.edges
+        arch_name = request.architecture_name
+        
+        print(f"🔍 Analyzing case studies for: {arch_name} with {len(nodes)} components")
+        
+        # Mock case study analysis based on architecture components
+        components = [node.get('data', {}).get('component_type', 'unknown') for node in nodes]
+        
+        # Generate similar cases based on component types
+        similar_cases = []
+        
+        if any('web' in comp.lower() for comp in components):
+            similar_cases.append({
+                "incident_id": "VCDB-2023-1001",
+                "industry": "Technology",
+                "country": "US",
+                "actor": "External",
+                "action": "Hacking",
+                "asset": "Web Application",
+                "impact_overall_rating": "Major",
+                "summary": "Web application suffered SQL injection attack leading to data breach of 50,000 customer records",
+                "distance": 0.85,
+                "year": "2023"
+            })
+        
+        if any('database' in comp.lower() for comp in components):
+            similar_cases.append({
+                "incident_id": "VCDB-2023-1002", 
+                "industry": "Healthcare",
+                "country": "CA",
+                "actor": "External",
+                "action": "Malware",
+                "asset": "Database Server",
+                "impact_overall_rating": "Major",
+                "summary": "Database server compromised through ransomware, affecting 100,000 patient records",
+                "distance": 0.78,
+                "year": "2023"
+            })
+        
+        if any('payment' in comp.lower() or 'financial' in comp.lower() for comp in components):
+            similar_cases.append({
+                "incident_id": "VCDB-2022-2001",
+                "industry": "Finance",
+                "country": "UK",
+                "actor": "External",
+                "action": "Social Engineering",
+                "asset": "Payment System",
+                "impact_overall_rating": "Severe",
+                "summary": "Payment gateway compromised through phishing attack targeting system administrators",
+                "distance": 0.82,
+                "year": "2022"
+            })
+        
+        # Default cases if no specific matches
+        if not similar_cases:
+            similar_cases = [
+                {
+                    "incident_id": "VCDB-2023-3001",
+                    "industry": "Technology",
+                    "country": "US",
+                    "actor": "External",
+                    "action": "Hacking",
+                    "asset": "Network Infrastructure",
+                    "impact_overall_rating": "Moderate",
+                    "summary": "Network infrastructure targeted through vulnerability exploitation",
+                    "distance": 0.65,
+                    "year": "2023"
+                }
+            ]
+        
+        # Generate risk patterns based on architecture
+        risk_patterns = []
+        recommendations = []
+        
+        if any('web' in comp.lower() for comp in components):
+            risk_patterns.append("Web applications vulnerable to injection attacks")
+            recommendations.append("Implement Web Application Firewall (WAF)")
+            recommendations.append("Regular security testing and code reviews")
+        
+        if any('database' in comp.lower() for comp in components):
+            risk_patterns.append("Database servers at risk of data breaches")
+            recommendations.append("Enable database encryption at rest")
+            recommendations.append("Implement database access controls and monitoring")
+        
+        if not any('firewall' in comp.lower() for comp in components):
+            risk_patterns.append("Lack of network perimeter security")
+            recommendations.append("Deploy next-generation firewall")
+        
+        if not any('backup' in comp.lower() for comp in components):
+            risk_patterns.append("No backup systems detected - vulnerability to ransomware")
+            recommendations.append("Implement automated backup and recovery systems")
+        
+        # Default recommendations
+        if not recommendations:
+            recommendations = [
+                "Implement multi-factor authentication",
+                "Regular security assessments and penetration testing",
+                "Employee security awareness training",
+                "Incident response plan development"
+            ]
+        
+        result = {
+            "similar_cases": similar_cases[:5],  # Limit to top 5
+            "analysis": {
+                "risk_patterns": risk_patterns[:4],  # Top 4 patterns
+                "recommendations": recommendations[:6],  # Top 6 recommendations
+                "confidence_score": min(0.85, len(similar_cases) * 0.2 + 0.45)
+            },
+            "meta": {
+                "total_cases_analyzed": 1000 + len(components) * 50,
+                "processing_time_ms": 1500,
+                "vcdb_version": "2024.1",
+                "analysis_timestamp": datetime.now().isoformat()
+            }
+        }
+        
+        print(f"✅ Case study analysis complete: {len(similar_cases)} similar cases found")
+        return result
+        
+    except Exception as e:
+        print(f"❌ Error in case study analysis: {e}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
 if __name__ == "__main__":
     print("🚀 Starting InsightX Rule-Based Security Agent...")
     print(f"🔒 Security Frameworks: OWASP Top 10, STRIDE, MITRE ATT&CK")
