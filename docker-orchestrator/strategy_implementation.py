@@ -5,11 +5,22 @@ DOCKER ORCHESTRATOR STRATEGY IMPLEMENTATION
 Implementation guide for using the strategy definitions with the Docker orchestrator.
 This file provides practical examples and integration patterns.
 
+STATUS: experimental and never run end to end. What to know before using it:
+- Template deployment and attack scenarios call the real orchestrator API, but
+  the orchestrator's attack step is mocked (see orchestrator._load_attack_script),
+  so attack results are canned.
+- Scenario attack names in strategy.py that have no file in attack-scripts/
+  fail their phase with "Attack script not found".
+- Defense strategies are NOT implemented: the orchestrator has no way to deploy
+  defense components and the defense images do not exist.
+- Compliance tests are placeholders that always pass.
+
 Author: InsightX Security Team
 Version: 2.0
 Date: November 2025
 """
 
+import asyncio
 import sys
 import os
 from typing import Dict, List, Any, Optional
@@ -17,7 +28,7 @@ from datetime import datetime, timedelta
 
 # Import strategy definitions
 from strategy import *
-from orchestrator import VirtualCybersecurityOrchestrator
+from orchestrator import VirtualEnvironmentOrchestrator
 
 # =============================================================================
 # STRATEGY IMPLEMENTATION CLASS
@@ -28,12 +39,12 @@ class StrategyImplementation:
     Implements the strategies defined in strategy.h with the Docker orchestrator
     """
     
-    def __init__(self, orchestrator: VirtualCybersecurityOrchestrator):
+    def __init__(self, orchestrator: VirtualEnvironmentOrchestrator):
         self.orchestrator = orchestrator
         self.active_strategies = {}
         self.execution_history = []
         
-    def deploy_network_template(self, template_name: str, security_level: str = 'VULNERABLE') -> Dict[str, Any]:
+    async def deploy_network_template(self, template_name: str, security_level: str = 'VULNERABLE') -> Dict[str, Any]:
         """
         Deploy a predefined network template
         
@@ -58,10 +69,22 @@ class StrategyImplementation:
         environment_id = f"{template_name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         
         try:
-            result = self.orchestrator.create_virtual_environment(
-                architecture=architecture,
+            result = await self.orchestrator.create_virtual_environment(
+                architecture_data=architecture,
                 environment_id=environment_id
             )
+
+            # The orchestrator returns only the deployed node ids; attach the
+            # type and name each node was created with so targets can be matched.
+            nodes_by_id = {node['id']: node for node in architecture['nodes']}
+            containers = {
+                node_id: {
+                    'type': nodes_by_id[node_id]['type'],
+                    'component_name': nodes_by_id[node_id]['component_name']
+                }
+                for node_id in result.get('containers', [])
+                if node_id in nodes_by_id
+            }
             
             # Store strategy configuration
             self.active_strategies[environment_id] = {
@@ -69,8 +92,8 @@ class StrategyImplementation:
                 'security_level': security_level,
                 'deployment_time': datetime.now(),
                 'status': 'deployed',
-                'containers': result.get('containers', {}),
-                'networks': result.get('networks', [])
+                'containers': containers,
+                'networks': [result['network']] if result.get('network') else []
             }
             
             print(f"✅ Network template '{template_name}' deployed successfully")
@@ -80,7 +103,7 @@ class StrategyImplementation:
             print(f"❌ Failed to deploy network template: {e}")
             raise
     
-    def execute_attack_scenario(self, environment_id: str, scenario_name: str) -> Dict[str, Any]:
+    async def execute_attack_scenario(self, environment_id: str, scenario_name: str) -> Dict[str, Any]:
         """
         Execute a predefined attack scenario
         
@@ -121,7 +144,7 @@ class StrategyImplementation:
                 print(f"   Attacks: {', '.join(phase['attacks'])}")
                 
                 phase_start = datetime.now()
-                phase_result = self._execute_attack_phase(
+                phase_result = await self._execute_attack_phase(
                     environment_id, phase, strategy
                 )
                 phase_end = datetime.now()
@@ -184,39 +207,15 @@ class StrategyImplementation:
         if strategy_name not in DEFENSE_STRATEGIES:
             raise ValueError(f"Unknown defense strategy: {strategy_name}")
             
-        defense = DEFENSE_STRATEGIES[strategy_name]
-        
-        print(f"🛡️  Deploying defense strategy: {defense['description']}")
-        print(f"📊 Effectiveness: {defense['effectiveness']}")
-        print(f"🔧 Complexity: {defense['complexity']}")
-        
-        try:
-            # Deploy defense components based on strategy
-            defense_containers = []
-            
-            if strategy_name == 'defense_in_depth':
-                defense_containers = self._deploy_layered_defense(environment_id, defense)
-            elif strategy_name == 'zero_trust':
-                defense_containers = self._deploy_zero_trust(environment_id, defense)
-            elif strategy_name == 'active_defense':
-                defense_containers = self._deploy_active_defense(environment_id, defense)
-            
-            # Update strategy configuration
-            self.active_strategies[environment_id]['defense_strategy'] = strategy_name
-            self.active_strategies[environment_id]['defense_containers'] = defense_containers
-            
-            print(f"✅ Defense strategy '{strategy_name}' deployed successfully")
-            return {
-                'strategy_name': strategy_name,
-                'environment_id': environment_id,
-                'defense_containers': defense_containers,
-                'deployment_time': datetime.now()
-            }
-            
-        except Exception as e:
-            print(f"❌ Failed to deploy defense strategy: {e}")
-            raise
-    
+        # Not implemented. The orchestrator has no method for deploying defense
+        # components, and the defense/*, zerotrust/* and activedefense/* images
+        # this code used to reference do not exist. Raising is deliberate:
+        # reporting a defense as deployed when nothing ran would be misleading.
+        raise NotImplementedError(
+            f"Defense strategy '{strategy_name}' cannot be deployed: "
+            "defense component deployment is not implemented in the orchestrator."
+        )
+
     def run_compliance_test(self, environment_id: str, framework: str) -> Dict[str, Any]:
         """
         Run compliance testing against a specific framework
@@ -377,7 +376,7 @@ class StrategyImplementation:
         
         return connections
     
-    def _execute_attack_phase(self, environment_id: str, phase: Dict, strategy: Dict) -> Dict[str, Any]:
+    async def _execute_attack_phase(self, environment_id: str, phase: Dict, strategy: Dict) -> Dict[str, Any]:
         """
         Execute a single phase of an attack scenario
         """
@@ -403,11 +402,10 @@ class StrategyImplementation:
                     return phase_result
                 
                 # Execute the attack
-                attack_result = self.orchestrator.execute_attack(
+                attack_result = await self.orchestrator.execute_attack(
                     environment_id=environment_id,
-                    attack_type=attack_type,
-                    target_container=target_containers[0],
-                    attack_params={}
+                    attack_id=attack_type,
+                    target_components=target_containers
                 )
                 
                 phase_result['attacks_executed'].append({
@@ -460,7 +458,7 @@ class StrategyImplementation:
         # Simple heuristic for success evaluation
         if 'access' in success_criteria.lower():
             return attacks_executed > 0 and any(
-                'successful' in str(attack.get('result', '')).lower()
+                (attack.get('result') or {}).get('results', {}).get('success') is True
                 for attack in phase_result['attacks_executed']
             )
         elif 'complete' in success_criteria.lower():
@@ -468,99 +466,13 @@ class StrategyImplementation:
         else:
             return attacks_executed > 0
     
-    def _deploy_layered_defense(self, environment_id: str, defense: Dict) -> List[str]:
-        """
-        Deploy defense-in-depth strategy components
-        """
-        defense_containers = []
-        
-        for layer in defense['layers']:
-            for component in layer['components']:
-                try:
-                    # Deploy defense component as container
-                    container_config = {
-                        'image': f"defense/{component}:latest",
-                        'name': f"{environment_id}_{component}",
-                        'environment_id': environment_id,
-                        'component_type': 'defense',
-                        'layer': layer['name']
-                    }
-                    
-                    container_id = self.orchestrator._deploy_defense_component(container_config)
-                    defense_containers.append(container_id)
-                    
-                except Exception as e:
-                    print(f"⚠️  Failed to deploy {component}: {e}")
-        
-        return defense_containers
-    
-    def _deploy_zero_trust(self, environment_id: str, defense: Dict) -> List[str]:
-        """
-        Deploy zero trust architecture components
-        """
-        # Simplified zero trust deployment
-        zero_trust_components = [
-            'identity_gateway',
-            'device_trust_engine',
-            'micro_segmentation_controller',
-            'policy_enforcement_point'
-        ]
-        
-        defense_containers = []
-        
-        for component in zero_trust_components:
-            try:
-                container_config = {
-                    'image': f"zerotrust/{component}:latest",
-                    'name': f"{environment_id}_{component}",
-                    'environment_id': environment_id,
-                    'component_type': 'zero_trust'
-                }
-                
-                container_id = self.orchestrator._deploy_defense_component(container_config)
-                defense_containers.append(container_id)
-                
-            except Exception as e:
-                print(f"⚠️  Failed to deploy {component}: {e}")
-        
-        return defense_containers
-    
-    def _deploy_active_defense(self, environment_id: str, defense: Dict) -> List[str]:
-        """
-        Deploy active defense/threat hunting components
-        """
-        active_defense_components = [
-            'siem_platform',
-            'threat_hunter',
-            'honeypot_manager',
-            'behavioral_analytics'
-        ]
-        
-        defense_containers = []
-        
-        for component in active_defense_components:
-            try:
-                container_config = {
-                    'image': f"activedefense/{component}:latest",
-                    'name': f"{environment_id}_{component}",
-                    'environment_id': environment_id,
-                    'component_type': 'active_defense'
-                }
-                
-                container_id = self.orchestrator._deploy_defense_component(container_config)
-                defense_containers.append(container_id)
-                
-            except Exception as e:
-                print(f"⚠️  Failed to deploy {component}: {e}")
-        
-        return defense_containers
-    
     def _execute_compliance_tests(self, environment_id: str, compliance_def: Dict) -> Dict[str, Any]:
         """
         Execute compliance-specific security tests
         """
         test_results = {
             'framework': compliance_def['name'],
+            'simulated': True,
             'tests_passed': 0,
             'tests_failed': 0,
             'test_details': [],
@@ -594,9 +506,11 @@ class StrategyImplementation:
         """
         Run a specific compliance test
         """
-        # Mock implementation - in real scenario, this would run actual compliance tests
+        # Placeholder: no check is run against the environment. The result is
+        # flagged so reports cannot be mistaken for a real compliance assessment.
         return {
             'test_name': test_name,
+            'simulated': True,
             'passed': True,  # Simplified - would be based on actual test results
             'score': 85,
             'findings': [],
@@ -642,46 +556,40 @@ class StrategyImplementation:
 # EXAMPLE USAGE
 # =============================================================================
 
-def example_usage():
+async def example_usage():
     """
-    Example usage of the strategy implementation
+    Example usage of the strategy implementation.
+
+    Needs a running Docker daemon. Creates real, intentionally vulnerable
+    containers on a local bridge network and removes them at the end.
     """
-    
-    # Initialize orchestrator and strategy implementation
-    orchestrator = VirtualCybersecurityOrchestrator()
+
+    orchestrator = VirtualEnvironmentOrchestrator()
     strategy_impl = StrategyImplementation(orchestrator)
-    
-    # Deploy an e-commerce network template
-    print("🏗️  Deploying E-commerce Platform...")
-    deployment_result = strategy_impl.deploy_network_template(
+
+    print("Deploying E-commerce Platform...")
+    await strategy_impl.deploy_network_template(
         template_name='ecommerce_platform',
         security_level='VULNERABLE'
     )
-    
     environment_id = list(strategy_impl.active_strategies.keys())[0]
-    
-    # Execute web application attack chain
-    print("\n🎯 Executing Web Application Attack Chain...")
-    attack_result = strategy_impl.execute_attack_scenario(
-        environment_id=environment_id,
-        scenario_name='web_app_attack_chain'
-    )
-    
-    # Deploy defense-in-depth strategy
-    print("\n🛡️  Deploying Defense Strategy...")
-    defense_result = strategy_impl.deploy_defense_strategy(
-        environment_id=environment_id,
-        strategy_name='defense_in_depth'
-    )
-    
-    # Run PCI DSS compliance test
-    print("\n📋 Running PCI DSS Compliance Test...")
-    compliance_result = strategy_impl.run_compliance_test(
-        environment_id=environment_id,
-        framework='PCI_DSS'
-    )
-    
-    print("\n✅ Strategy execution complete!")
+
+    try:
+        print("\nExecuting Web Application Attack Chain (attack results are mocked)...")
+        await strategy_impl.execute_attack_scenario(
+            environment_id=environment_id,
+            scenario_name='web_app_attack_chain'
+        )
+
+        print("\nRunning PCI DSS compliance test (placeholder, always passes)...")
+        strategy_impl.run_compliance_test(
+            environment_id=environment_id,
+            framework='PCI_DSS'
+        )
+    finally:
+        await orchestrator.cleanup_environment(environment_id)
+
+    print("\nStrategy execution complete.")
 
 if __name__ == "__main__":
-    example_usage()
+    asyncio.run(example_usage())

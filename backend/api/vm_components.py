@@ -533,10 +533,6 @@ COMPONENT_DEPENDENCIES = {
 # ATTACK IMPACT CALCULATIONS
 # =============================================================================
 
-def get_component_by_type(component_type):
-    """Get component definition by type"""
-    return VM_COMPONENTS.get(component_type, {})
-
 def calculate_attack_impact(component_type, attack_type):
     """Calculate what gets compromised when a specific attack hits a component"""
     component = get_component_by_type(component_type)
@@ -670,6 +666,22 @@ def get_component_by_type(component_type):
         "workstation": "user_workstation", 
         "laptop": "user_workstation",
         "desktop": "user_workstation",
+        "application_server": "web_server",
+        "api_gateway": "web_server",
+        "api_server": "web_server",
+        "proxy_server": "web_server",
+        "managed_database": "database_server",
+        "data_warehouse": "database_server",
+        "cache_server": "database_server",
+        "user_device": "user_workstation",
+        "admin_workstation": "user_workstation",
+        "mobile_device": "user_workstation",
+        "identity_provider": "domain_controller",
+        "authentication_service": "domain_controller",
+        "active_directory": "domain_controller",
+        "waf": "firewall",
+        "nat_gateway": "firewall",
+        "vpn_gateway": "firewall",
         "fw": "firewall",
         "pfsense": "firewall",
         "router": "firewall"
@@ -678,4 +690,4 @@ def get_component_by_type(component_type):
     # Map to standard type
     standard_type = type_mapping.get(component_type, component_type)
     
-    return VM_COMPONENTS.get(standard_type)
+    return VM_COMPONENTS.get(standard_type) or {}

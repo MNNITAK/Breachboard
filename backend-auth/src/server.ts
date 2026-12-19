@@ -1,39 +1,28 @@
-import express from "express";
-import cors from "cors";
-import authRoutes from "./routes/authRoutes";
-import referralRoutes from "./routes/referralRoutes";
-
-import dotenv from 'dotenv';
-dotenv.config();
-
 import mongoose from "mongoose";
+import { config } from "./config.js";
+import { app } from "./app.js";
 
-const MONGO_URI = process.env.MONGODB_URL;
+async function main() {
+  await mongoose.connect(config.mongoUrl, { serverSelectionTimeoutMS: 10_000 });
+  console.log("MongoDB connected");
 
-if (!MONGO_URI) {
-  console.error("❌ MONGODB_URL is not defined in .env file");
-  process.exit(1); // Stop the app if MongoDB URL is missing
+  const server = app.listen(config.port, () =>
+    console.log(`Auth service listening on http://localhost:${config.port}`)
+  );
+
+  const shutdown = (signal: string) => {
+    console.log(`${signal} received, shutting down`);
+    server.close(() => {
+      mongoose.disconnect().finally(() => process.exit(0));
+    });
+    // Do not hang forever on open connections.
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
-mongoose
-  .connect(MONGO_URI)
-  .then(() => console.log("✅ MongoDB connected"))
-  .catch((err) => {
-    console.error("❌ MongoDB connection error:", err.message);
-    process.exit(1);
-  });
-
-
-const app = express();
-app.use(cors());
-app.use(express.json());
-
-app.use("/auth", authRoutes);
-app.use("/auth", referralRoutes);
-
-app.get("/health", (req, res) => {
-  res.json({ status: "ok", service: "auth-referral" });
+main().catch((error) => {
+  console.error("Failed to start auth service:", error instanceof Error ? error.message : error);
+  process.exit(1);
 });
-
-const PORT = 4000;
-app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));

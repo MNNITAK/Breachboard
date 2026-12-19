@@ -1,12 +1,9 @@
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
-import dotenv from 'dotenv';
-
-dotenv.config();
-
+import jwt, { JwtPayload } from "jsonwebtoken";
+import { config } from "../config.js";
 
 export interface AuthRequest extends Request {
-  user?: any;
+  user?: JwtPayload;
 }
 
 export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -16,21 +13,16 @@ export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction)
     return res.status(401).json({ message: "Authorization token missing" });
   }
 
-  const token = authHeader.split(" ")[1];
-  const secret = process.env.JWT_SECRET;
-
-  if (!secret) {
-    console.error("JWT_SECRET is missing in environment variables!");
-    return res.status(500).json({ message: "Server misconfiguration" });
-  }
+  const token = authHeader.slice("Bearer ".length);
 
   try {
-    console.log("Token:", token);
-    const decoded = jwt.verify(token, secret);
+    const decoded = jwt.verify(token, config.jwtSecret, { algorithms: ["HS256"] });
+    if (typeof decoded === "string") {
+      return res.status(401).json({ message: "Invalid or expired token" });
+    }
     req.user = decoded;
-    next();
-  } catch (err) {
-    console.error("Token verification error:", err);
-    return res.status(403).json({ message: "Invalid or expired token" });
+    return next();
+  } catch {
+    return res.status(401).json({ message: "Invalid or expired token" });
   }
 };

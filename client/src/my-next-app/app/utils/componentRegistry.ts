@@ -1,12 +1,15 @@
 /**
- * COMPLETE Component Registry - All 56+ Components
+ * Component Registry
+ * The counts in this file are derived from the arrays (see COMPONENT_SUMMARY), not hand-maintained.
  * Updated with full configurations for comprehensive architecture building
  */
 
+import { CATALOG_COMPONENTS } from '../catalog';
+import { CATEGORIES, TAXONOMY } from '../catalog/taxonomy';
 import { ComponentConfiguration } from '../types';
 
 // ============================================================================
-// COMPUTE RESOURCES (14 Components)
+// COMPUTE RESOURCES
 // ============================================================================
 
 const computeComponents: ComponentConfiguration[] = [
@@ -530,11 +533,81 @@ const computeComponents: ComponentConfiguration[] = [
       "Missing input validation",
       "Excessive timeout"
     ]
+  },
+  {
+    component_type: "microservice",
+    icon: "🧩",
+    category: "compute",
+    description: "Independently deployable service owning one business capability",
+    configurations: {
+      basic: {
+        name: "String",
+        runtime: ["Node.js", "Python", "Java", "Go", ".NET", "Rust"],
+        deployment: ["Container", "Kubernetes", "Serverless", "VM"]
+      },
+      network: {
+        protocol: ["REST", "gRPC", "GraphQL", "Message Queue"],
+        exposed_to_internet: "Boolean",
+        service_mesh: "Boolean"
+      },
+      security: {
+        service_to_service_auth: ["mTLS", "JWT", "API Key", "None"],
+        input_validation: "Boolean",
+        rate_limiting: "Boolean",
+        secrets_in_environment: "Boolean"
+      },
+      monitoring: {
+        logging_enabled: "Boolean",
+        tracing_enabled: "Boolean",
+        health_checks: "Boolean"
+      }
+    },
+    common_vulnerabilities: [
+      "Unauthenticated service-to-service calls",
+      "Secrets in environment variables",
+      "Missing input validation",
+      "No rate limiting"
+    ]
+  },
+  {
+    component_type: "backup_system",
+    icon: "💾",
+    category: "infrastructure",
+    description: "Scheduled backup and restore system for data and configuration",
+    configurations: {
+      basic: {
+        name: "String",
+        backup_type: ["Full", "Incremental", "Differential", "Continuous"],
+        location: ["On-Premise", "Cloud", "Hybrid"]
+      },
+      schedule: {
+        frequency: ["Hourly", "Daily", "Weekly"],
+        retention_days: "Integer"
+      },
+      security: {
+        encryption_at_rest: "Boolean",
+        encryption_in_transit: "Boolean",
+        immutable_backups: "Boolean",
+        offsite_copy: "Boolean",
+        access_control: "Boolean"
+      },
+      recovery: {
+        restore_tested: "Boolean",
+        rto_hours: "Integer",
+        rpo_hours: "Integer"
+      }
+    },
+    common_vulnerabilities: [
+      "Unencrypted backups",
+      "Backups reachable from production network",
+      "Restores never tested",
+      "No offsite copy"
+    ]
   }
 ];
 
 // ============================================================================
-// NETWORK COMPONENTS (10 Components)
+// NETWORK COMPONENTS
 // ============================================================================
 
 const networkComponents: ComponentConfiguration[] = [
@@ -875,7 +948,7 @@ const networkComponents: ComponentConfiguration[] = [
 ];
 
 // ============================================================================
-// SECURITY COMPONENTS (8 Components)
+// SECURITY COMPONENTS
 // ============================================================================
 
 const securityComponents: ComponentConfiguration[] = [
@@ -1260,11 +1333,82 @@ const securityComponents: ComponentConfiguration[] = [
       "Poor documentation",
       "Unrealistic scenarios"
     ]
+  },
+  {
+    component_type: "authentication_service",
+    icon: "🔐",
+    category: "security",
+    description: "Central service that authenticates users and issues sessions or tokens",
+    configurations: {
+      basic: {
+        name: "String",
+        protocol: ["OAuth 2.0", "OpenID Connect", "SAML", "LDAP", "Custom"],
+        deployment: ["Self-Hosted", "Managed"]
+      },
+      authentication: {
+        mfa_enabled: "Boolean",
+        mfa_methods: ["TOTP", "SMS", "Push", "Hardware Token"],
+        password_policy: ["Strong", "Moderate", "Weak"],
+        account_lockout: "Boolean",
+        sso_enabled: "Boolean"
+      },
+      tokens: {
+        token_type: ["JWT", "Opaque", "Session Cookie"],
+        token_expiration_minutes: "Integer",
+        refresh_tokens: "Boolean",
+        signing_algorithm: ["RS256", "ES256", "HS256"]
+      },
+      security: {
+        rate_limiting: "Boolean",
+        brute_force_protection: "Boolean",
+        audit_logging: "Boolean",
+        encryption_in_transit: "Boolean"
+      }
+    },
+    common_vulnerabilities: [
+      "No multi-factor authentication",
+      "Weak password policy",
+      "Long-lived tokens",
+      "Missing brute-force protection"
+    ]
+  },
+  {
+    component_type: "encryption_gateway",
+    icon: "🔏",
+    category: "security",
+    description: "Gateway that encrypts and decrypts data in transit between zones",
+    configurations: {
+      basic: {
+        name: "String",
+        mode: ["TLS Termination", "TLS Passthrough", "Field-Level Encryption", "Tokenization"]
+      },
+      encryption: {
+        tls_version: ["TLS 1.3", "TLS 1.2", "TLS 1.1"],
+        algorithm: ["AES-256-GCM", "ChaCha20-Poly1305", "AES-128-GCM"],
+        perfect_forward_secrecy: "Boolean",
+        mutual_tls: "Boolean"
+      },
+      key_management: {
+        key_storage: ["HSM", "KMS", "Local Keystore"],
+        key_rotation: "Boolean",
+        rotation_period_days: "Integer"
+      },
+      security: {
+        certificate_validation: "Boolean",
+        audit_logging: "Boolean"
+      }
+    },
+    common_vulnerabilities: [
+      "Outdated TLS version",
+      "Keys stored locally",
+      "No key rotation",
+      "Certificate validation disabled"
+    ]
   }
 ];
 
 // ============================================================================
-// CLOUD SERVICES (8 Components)
+// CLOUD SERVICES
 // ============================================================================
 
 const cloudComponents: ComponentConfiguration[] = [
@@ -1596,7 +1740,7 @@ const cloudComponents: ComponentConfiguration[] = [
 ];
 
 // ============================================================================
-// USER ACCESS COMPONENTS (6 Components)
+// USER ACCESS COMPONENTS
 // ============================================================================
 
 const userAccessComponents: ComponentConfiguration[] = [
@@ -1832,11 +1976,75 @@ const userAccessComponents: ComponentConfiguration[] = [
       "Open guest network",
       "No client isolation"
     ]
+  },
+  {
+    component_type: "user_workstation",
+    icon: "🖥️",
+    category: "endpoint",
+    description: "Employee desktop or laptop workstation on the corporate network",
+    configurations: {
+      basic: {
+        name: "String",
+        os: ["Windows", "macOS", "Linux"],
+        os_version: "String",
+        managed: "Boolean"
+      },
+      security: {
+        antivirus_installed: "Boolean",
+        firewall_enabled: "Boolean",
+        disk_encryption: "Boolean",
+        local_admin_rights: "Boolean",
+        screen_lock: "Boolean",
+        patch_level: ["Current", "Outdated"]
+      },
+      network: {
+        vpn_required: "Boolean",
+        network_access: ["Corporate", "Public", "Home"]
+      }
+    },
+    common_vulnerabilities: [
+      "Unpatched OS",
+      "Local administrator rights",
+      "Phishing exposure",
+      "No disk encryption"
+    ]
+  },
+  {
+    component_type: "mobile_device",
+    icon: "📱",
+    category: "endpoint",
+    description: "Smartphone or tablet accessing company services",
+    configurations: {
+      basic: {
+        name: "String",
+        platform: ["iOS", "Android"],
+        os_version: "String",
+        ownership: ["Company-Owned", "BYOD"]
+      },
+      security: {
+        mdm_enrolled: "Boolean",
+        device_encryption: "Boolean",
+        screen_lock: "Boolean",
+        biometric_auth: "Boolean",
+        jailbreak_detection: "Boolean",
+        remote_wipe_capability: "Boolean"
+      },
+      network: {
+        vpn_required: "Boolean",
+        network_access: ["Corporate", "Public", "Cellular"]
+      }
+    },
+    common_vulnerabilities: [
+      "Unmanaged BYOD device",
+      "Jailbroken or rooted device",
+      "Insecure public Wi-Fi",
+      "Outdated mobile OS"
+    ]
   }
 ];
 
 // ============================================================================
-// EXTERNAL THIRD-PARTY COMPONENTS (6 Components)
+// EXTERNAL THIRD-PARTY COMPONENTS
 // ============================================================================
 
 const externalComponents: ComponentConfiguration[] = [
@@ -2091,7 +2299,7 @@ const externalComponents: ComponentConfiguration[] = [
 ];
 
 // ============================================================================
-// SPECIALIZED COMPONENTS (4 Components)
+// SPECIALIZED COMPONENTS
 // ============================================================================
 
 const specializedComponents: ComponentConfiguration[] = [
@@ -2267,7 +2475,8 @@ const specializedComponents: ComponentConfiguration[] = [
 // EXPORT ALL COMPONENTS
 // ============================================================================
 
-export const ALL_COMPONENTS: ComponentConfiguration[] = [
+/** The original library, with each entry's category taken from the shared catalog */
+const LEGACY_COMPONENTS: ComponentConfiguration[] = [
   ...computeComponents,
   ...networkComponents,
   ...securityComponents,
@@ -2277,25 +2486,34 @@ export const ALL_COMPONENTS: ComponentConfiguration[] = [
   ...specializedComponents
 ];
 
-// Export by category for easier filtering
-export const COMPONENTS_BY_CATEGORY = {
-  compute: computeComponents,
-  network: networkComponents,
-  security: securityComponents,
-  cloud: cloudComponents,
-  user_access: userAccessComponents,
-  external: externalComponents,
-  specialized: specializedComponents,
-  
-  // Additional groupings
-  data: ALL_COMPONENTS.filter(c => c.category === 'data'),
-  infrastructure: ALL_COMPONENTS.filter(c => c.category === 'infrastructure'),
-  endpoint: ALL_COMPONENTS.filter(c => c.category === 'endpoint')
-};
+const CATALOG_ORDER = new Map(Object.keys(TAXONOMY).map((type, index) => [type, index]));
+
+/**
+ * Every component, once, in catalog order (roughly the path from the user to the data).
+ * The category always comes from the catalog so the library, the canvas colours and
+ * the backend agree.
+ */
+export const ALL_COMPONENTS: ComponentConfiguration[] = [...LEGACY_COMPONENTS, ...CATALOG_COMPONENTS]
+  .map((component) => {
+    const entry = TAXONOMY[component.component_type];
+    return entry ? { ...component, category: entry.category, description: component.description || entry.description } : component;
+  })
+  .sort(
+    (a, b) =>
+      (CATALOG_ORDER.get(a.component_type) ?? Number.MAX_SAFE_INTEGER) -
+      (CATALOG_ORDER.get(b.component_type) ?? Number.MAX_SAFE_INTEGER)
+  );
+
+const BY_TYPE = new Map(ALL_COMPONENTS.map((component) => [component.component_type, component]));
+
+/** Components grouped by library category, in display order. Each component appears once. */
+export const COMPONENTS_BY_CATEGORY: Record<string, ComponentConfiguration[]> = Object.fromEntries(
+  Object.keys(CATEGORIES).map((category) => [category, ALL_COMPONENTS.filter((c) => c.category === category)])
+);
 
 // Component lookup by type
 export const getComponentByType = (type: string): ComponentConfiguration | undefined => {
-  return ALL_COMPONENTS.find(c => c.component_type === type);
+  return BY_TYPE.get(type);
 };
 
 // Get all component types
@@ -2305,24 +2523,13 @@ export const getAllComponentTypes = (): string[] => {
 
 // Get components by category
 export const getComponentsByCategory = (category: string): ComponentConfiguration[] => {
-  return ALL_COMPONENTS.filter(c => c.category === category);
+  return COMPONENTS_BY_CATEGORY[category] ?? [];
 };
 
 // Summary
 export const COMPONENT_SUMMARY = {
   total_components: ALL_COMPONENTS.length,
-  categories: {
-    compute: computeComponents.length,
-    network: networkComponents.length,
-    security: securityComponents.length,
-    cloud: cloudComponents.length,
-    user_access: userAccessComponents.length,
-    external: externalComponents.length,
-    specialized: specializedComponents.length,
-    data: ALL_COMPONENTS.filter(c => c.category === 'data').length,
-    infrastructure: ALL_COMPONENTS.filter(c => c.category === 'infrastructure').length,
-    endpoint: ALL_COMPONENTS.filter(c => c.category === 'endpoint').length
-  }
+  categories: Object.fromEntries(Object.entries(COMPONENTS_BY_CATEGORY).map(([id, list]) => [id, list.length]))
 };
 
 // React hook for accessing component registry
@@ -2332,8 +2539,11 @@ export const useComponentRegistry = () => {
     const searchTerm = query.toLowerCase();
     return ALL_COMPONENTS.filter(component =>
       component.component_type.toLowerCase().includes(searchTerm) ||
+      component.component_type.replace(/_/g, ' ').includes(searchTerm) ||
+      (TAXONOMY[component.component_type]?.label.toLowerCase().includes(searchTerm) ?? false) ||
       component.description.toLowerCase().includes(searchTerm) ||
-      component.category.toLowerCase().includes(searchTerm)
+      component.category.toLowerCase().includes(searchTerm) ||
+      (CATEGORIES[component.category]?.toLowerCase().includes(searchTerm) ?? false)
     );
   };
 
@@ -2352,37 +2562,3 @@ export const useComponentRegistry = () => {
     summary: COMPONENT_SUMMARY
   };
 };
-
-/**
- * COMPONENT BREAKDOWN:
- * 
- * COMPUTE RESOURCES (14):
- * - web_server, application_server, database, api_gateway, cache_server
- * - message_queue, file_storage, dns_server, container_registry, cicd_server
- * - email_server, backup_server, monitoring_server, serverless_function
- * 
- * NETWORK COMPONENTS (10):
- * - firewall, load_balancer, vpn_gateway, proxy_server, nat_gateway
- * - router, switch, cdn, bastion_host, ids_ips
- * 
- * SECURITY COMPONENTS (8):
- * - waf, siem, identity_provider, secrets_manager, dlp_system
- * - certificate_authority, vulnerability_scanner, endpoint_protection
- * 
- * CLOUD SERVICES (8):
- * - kubernetes_cluster, virtual_machine, object_storage, auto_scaling_group
- * - managed_database, cloud_function, queue_service, cloud_storage_gateway
- * 
- * USER ACCESS (6):
- * - user_device, admin_workstation, mobile_device_management, remote_access_portal
- * - privileged_access_management, wireless_access_point
- * 
- * EXTERNAL THIRD-PARTY (6):
- * - third_party_api, payment_gateway, cdn_provider, cloud_provider
- * - saas_application, dns_provider
- * 
- * SPECIALIZED (4):
- * - iot_device, data_warehouse, blockchain_node, ml_pipeline
- * 
- * TOTAL: 56 Components
- */

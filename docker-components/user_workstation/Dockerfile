@@ -18,7 +18,6 @@ RUN apt-get update && apt-get install -y \
     vim \
     python3 \
     python3-pip \
-    rdp \
     xrdp \
     supervisor \
     && rm -rf /var/lib/apt/lists/*
@@ -37,23 +36,20 @@ COPY ssh_config /etc/ssh/sshd_config
 # Configure FTP with vulnerabilities
 COPY vsftpd.conf /etc/vsftpd.conf
 
-# Create vulnerable web application
-COPY webapp/ /var/www/html/
-RUN chown -R www-data:www-data /var/www/html/
-
-# Copy vulnerable scripts and tools
-COPY scripts/ /opt/workstation/
+# The webapp/ and scripts/ directories this image used to COPY were never added
+# to the repository, so Apache serves its default page.
 COPY user-behavior.py /opt/workstation/
 
 # Create directories for logs and data
-RUN mkdir -p /var/log/workstation \
+# /run/sshd is required by sshd and is not created in a container image
+RUN mkdir -p /run/sshd \
+             /var/log/workstation \
              /home/shared \
              /opt/workstation
 
 # Set vulnerable permissions
 RUN chmod 777 /home/shared
 RUN chmod +x /opt/workstation/*.py
-RUN chmod +x /opt/workstation/*.sh
 
 # Copy supervisor configuration
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf

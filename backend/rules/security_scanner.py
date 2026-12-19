@@ -14,6 +14,7 @@ import json
 
 from owasp_rules import OWASPRuleEngine, SecurityFinding, Severity, OWASPCategory
 from stride_rules import STRIDEThreatEngine, Threat, ThreatCategory
+from matching import matches_any
 from mitre_attack_mapper import MITREAttackMapper, AttackTechnique, AttackTactic
 
 @dataclass
@@ -48,10 +49,13 @@ class RuleBasedSecurityScanner:
     NO LLM dependency - uses predefined security rules and algorithms
     """
     
-    def __init__(self):
-        self.owasp_engine = OWASPRuleEngine()
-        self.stride_engine = STRIDEThreatEngine()
-        self.mitre_mapper = MITREAttackMapper()
+    # The rule engines accumulate findings on the instance while they run, so a
+    # scan must never share one with another scan running at the same time.
+    # Each scan builds its own; the scanner itself holds no per-scan state.
+
+    def owasp_findings(self, architecture: Dict[str, Any]) -> List[SecurityFinding]:
+        """OWASP findings only (cheaper than a full scan)."""
+        return OWASPRuleEngine().analyze_architecture(architecture)
     
     def scan_architecture(self, architecture: Dict[str, Any]) -> SecurityAssessment:
         """
@@ -60,9 +64,9 @@ class RuleBasedSecurityScanner:
         from datetime import datetime
         
         # Run all engines
-        owasp_findings = self.owasp_engine.analyze_architecture(architecture)
-        stride_threats = self.stride_engine.analyze_architecture(architecture)
-        mitre_techniques = self.mitre_mapper.analyze_architecture(architecture)
+        owasp_findings = OWASPRuleEngine().analyze_architecture(architecture)
+        stride_threats = STRIDEThreatEngine().analyze_architecture(architecture)
+        mitre_techniques = MITREAttackMapper().analyze_architecture(architecture)
         
         # Calculate risk score
         risk_score = self._calculate_risk_score(owasp_findings, stride_threats, mitre_techniques)
@@ -292,16 +296,18 @@ class RuleBasedSecurityScanner:
     
     def _check_compliance(self, findings: List[SecurityFinding], architecture: Dict) -> Dict[str, Any]:
         """
-        Check compliance against common security standards
+        Summarise OWASP violations and six structural control checks.
+
+        These checks look for the presence of control components in the diagram.
+        They are loosely modelled on PCI-DSS requirement areas but are NOT a
+        compliance assessment, so no PCI/NIST/ISO/GDPR score is reported.
         """
-        # Count violations by OWASP category
-        owasp_violations = {}
+        owasp_violations: Dict[str, int] = {}
         for finding in findings:
             category = finding.owasp_category.value
             owasp_violations[category] = owasp_violations.get(category, 0) + 1
-        
-        # Check PCI-DSS requirements (simplified)
-        pci_dss_checks = {
+
+        checks = {
             'firewall_protection': self._check_firewall(architecture),
             'encryption_in_transit': self._check_encryption(architecture),
             'access_control': self._check_access_control(architecture),
@@ -309,67 +315,57 @@ class RuleBasedSecurityScanner:
             'vulnerability_management': self._check_vuln_management(architecture),
             'secure_systems': self._check_secure_systems(architecture)
         }
-        
-        pci_dss_compliant = all(pci_dss_checks.values())
-        
-        # Check NIST CSF (simplified)
-        nist_csf_score = sum(1 for v in pci_dss_checks.values() if v) / len(pci_dss_checks) * 100
-        
+        passed = sum(1 for ok in checks.values() if ok)
+
         return {
             'owasp_top_10_violations': owasp_violations,
-            'pci_dss': {
-                'compliant': pci_dss_compliant,
-                'checks': pci_dss_checks,
-                'compliance_percentage': round(nist_csf_score, 1)
-            },
-            'nist_csf_score': round(nist_csf_score, 1),
-            'gdpr_readiness': 'partial' if self._check_encryption(architecture) else 'non-compliant',
-            'iso_27001_alignment': round(nist_csf_score * 0.9, 1)  # Simplified estimate
+            'baseline_controls': {
+                'checks': checks,
+                'passed': passed,
+                'total': len(checks),
+                'percentage': round(passed / len(checks) * 100, 1),
+                'note': (
+                    'Presence checks for six control areas. Indicative only; '
+                    'this is not a PCI-DSS, NIST, ISO 27001 or GDPR assessment.'
+                )
+            }
         }
-    
+
+    @staticmethod
+    def _node_fields(node: Dict) -> Tuple[str, str]:
+        return (node.get('name', ''), node.get('properties', {}).get('component_type', ''))
+
+    def _any_node(self, arch: Dict, keywords: List[str]) -> bool:
+        return any(matches_any(self._node_fields(n), keywords) for n in arch.get('nodes', []))
+
     def _check_firewall(self, arch: Dict) -> bool:
-        nodes = arch.get('nodes', [])
-        return any('firewall' in n.get('name', '').lower() or 
-                  'firewall' in n.get('properties', {}).get('component_type', '').lower() 
-                  for n in nodes)
-    
+        return self._any_node(arch, ['firewall', 'waf', 'security_group'])
+
     def _check_encryption(self, arch: Dict) -> bool:
         connections = arch.get('connections', [])
         if not connections:
             return False
-        encrypted_count = sum(1 for c in connections 
-                            if c.get('properties', {}).get('encrypted', False) or
-                            'https' in c.get('properties', {}).get('protocol', '').lower() or
-                            'tls' in c.get('properties', {}).get('protocol', '').lower())
+        secure = ('https', 'tls', 'ssl', 'ssh', 'ipsec')
+        encrypted_count = sum(
+            1 for c in connections
+            if c.get('properties', {}).get('encrypted', False)
+            or any(sp in str(c.get('properties', {}).get('protocol', '')).lower() for sp in secure)
+        )
         return encrypted_count > len(connections) * 0.7  # At least 70% encrypted
-    
+
     def _check_access_control(self, arch: Dict) -> bool:
-        nodes = arch.get('nodes', [])
-        return any('auth' in n.get('name', '').lower() or 
-                  'identity' in n.get('name', '').lower() or
-                  'auth' in n.get('properties', {}).get('component_type', '').lower()
-                  for n in nodes)
-    
+        return self._any_node(arch, ['auth', 'identity', 'iam', 'sso', 'mfa', 'ldap', 'active directory'])
+
     def _check_monitoring(self, arch: Dict) -> bool:
-        nodes = arch.get('nodes', [])
-        return any('log' in n.get('name', '').lower() or 
-                  'siem' in n.get('name', '').lower() or
-                  'monitor' in n.get('name', '').lower() or
-                  'logging' in n.get('properties', {}).get('component_type', '').lower()
-                  for n in nodes)
-    
+        return self._any_node(arch, ['log', 'logging', 'siem', 'monitor', 'splunk'])
+
     def _check_vuln_management(self, arch: Dict) -> bool:
-        nodes = arch.get('nodes', [])
-        return any('waf' in n.get('name', '').lower() or 
-                  'ids' in n.get('name', '').lower() or
-                  'ips' in n.get('name', '').lower()
-                  for n in nodes)
-    
+        return self._any_node(arch, ['waf', 'ids', 'ips', 'intrusion', 'vulnerability scanner', 'edr'])
+
     def _check_secure_systems(self, arch: Dict) -> bool:
-        # Check if architecture has basic security posture
-        security_level = arch.get('metadata', {}).get('security_level', 'low')
+        security_level = str(arch.get('metadata', {}).get('security_level', 'low')).lower()
         return security_level in ['high', 'hardened', 'maximum']
-    
+
     def export_to_json(self, assessment: SecurityAssessment) -> str:
         """Export assessment as JSON"""
         

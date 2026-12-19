@@ -11,6 +11,9 @@ ENV MYSQL_ROOT_HOST=%
 # Create directories
 RUN mkdir -p /var/log/mysql
 
+# Small-memory tuning (fits a 1 GB VM)
+COPY low-memory.cnf /etc/mysql/conf.d/low-memory.cnf
+
 # Copy initialization scripts
 COPY init/ /docker-entrypoint-initdb.d/
 

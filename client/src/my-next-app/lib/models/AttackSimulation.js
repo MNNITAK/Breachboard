@@ -4,7 +4,7 @@
  * Based on localStorage: insightx_attack_history, insightx_suggested_architectures
  */
 
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 // Attack Parameter Schema
 const AttackParameterSchema = new mongoose.Schema({
@@ -12,8 +12,7 @@ const AttackParameterSchema = new mongoose.Schema({
   parameter_value: { type: mongoose.Schema.Types.Mixed, required: true },
   parameter_type: { 
     type: String, 
-    enum: ['text', 'textarea', 'number', 'select', 'multiselect', 'boolean', 'slider', 'node_selector'],
-    required: true 
+    enum: ['text', 'textarea', 'number', 'select', 'multiselect', 'boolean', 'slider', 'node_selector']
   }
 });
 
@@ -31,13 +30,14 @@ const ConfiguredAttackSchema = new mongoose.Schema({
     ],
     required: true 
   },
+  // The catalog (public/attack_json/at.json) is the source of truth for these;
+  // a configured attack only needs to identify which entry it came from.
   difficulty: { 
     type: String, 
-    enum: ['easy', 'medium', 'hard'],
-    required: true 
+    enum: ['easy', 'medium', 'hard']
   },
-  mitre_attack_id: { type: String, required: true },
-  description: { type: String, required: true },
+  mitre_attack_id: { type: String },
+  description: { type: String },
   configured_at: { type: Date, required: true },
   parameters: [AttackParameterSchema]
 });
@@ -217,7 +217,6 @@ const AttackSimulationSchema = new mongoose.Schema({
 
 // Indexes for performance
 AttackSimulationSchema.index({ user_id: 1, created_at: -1 });
-AttackSimulationSchema.index({ simulation_id: 1 });
 AttackSimulationSchema.index({ 'configured_attack.attack_id': 1 });
 AttackSimulationSchema.index({ 'original_architecture.id': 1 });
 AttackSimulationSchema.index({ simulation_status: 1 });
@@ -289,7 +288,8 @@ AttackSimulationSchema.statics.generateSimulationId = function(attackId, archite
 };
 
 // Pre-save middleware
-AttackSimulationSchema.pre('save', function(next) {
+// Runs before validation, because simulation_id is required
+AttackSimulationSchema.pre('validate', function(next) {
   this.updated_at = new Date();
   
   // Auto-generate simulation_id if not provided
@@ -303,7 +303,8 @@ AttackSimulationSchema.pre('save', function(next) {
   next();
 });
 
-module.exports = mongoose.model('AttackSimulation', AttackSimulationSchema);
+// Reuse the compiled model across dev hot reloads instead of redefining it
+export default mongoose.models.AttackSimulation || mongoose.model('AttackSimulation', AttackSimulationSchema);
 
 /*
 Example Usage:

@@ -1,64 +1,114 @@
 "use client";
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import ReactFlow, {
   Node,
   Edge,
   Background,
   Controls,
   MiniMap,
-  useNodesState,
-  useEdgesState,
   BackgroundVariant
 } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { HealingResult } from './HealingModal';
-import { CustomNode } from '../../types';
+import {
+  CalendarClock,
+  Check,
+  Coins,
+  Columns2,
+  FileDown,
+  GitCompareArrows,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldPlus,
+  Target,
+  TrendingDown,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import {
+  ChangeList,
+  HealingResult,
+  RiskBeforeAfter,
+  healingChanges,
+  riskStory,
+} from './HealingModal';
+import { CustomNode, CustomEdge } from '../../types';
+import { errorMessage } from '../../config/api';
+import { resolveComponentType } from '../../utils/architectureConversion';
+import { downloadHealingReport } from '../../utils/healingReport';
+import { getComponentByType } from '../../utils/componentRegistry';
+import { categoryColor, componentIcon, typeLabel } from '../../utils/componentVisuals';
+import { Button } from '../ui/button';
+import { Badge, SeverityBadge, SEVERITY_COLORS } from '../ui/badge';
+import { cn } from '../../utils/cn';
 
 interface HealingComparisonViewProps {
   healingResult: HealingResult;
   originalArchitecture: {
     nodes: CustomNode[];
-    edges: any[];
+    edges: CustomEdge[];
   };
   onAccept: () => void;
   onReject: () => void;
   onClose: () => void;
 }
 
-// Helper functions outside component to avoid hoisting issues
-const getComponentIcon = (type: string): string => {
-  const icons: Record<string, string> = {
-    waf: '🛡️',
-    firewall: '🔥',
-    ids_ips: '🚨',
-    vpn_gateway: '🔐',
-    load_balancer: '⚖️',
-    web_server: '🌐',
-    database: '🗄️',
-    siem: '🔍',
-    user_device: '💻',
-    application_server: '💼',
-    api_gateway: '🚪'
-  };
-  return icons[type] || '📦';
-};
+type NodeStatus = 'normal' | 'at-risk' | 'added';
 
+const EDGE_NEUTRAL = '#52525b';
+const EDGE_SECURED = '#34d399';
 
-const isSecurityComponent = (type: string): boolean => {
-  const securityTypes = ['waf', 'firewall', 'ids_ips', 'vpn_gateway', 'siem', 'certificate_authority', 'dlp_system', 'secrets_manager'];
-  return securityTypes.includes(type);
-};
+/** Label for a node in the comparison panes: icon tile, name and type. */
+function NodeLabel({ name, type, category, status }: { name: string; type: string; category?: string; status: NodeStatus }) {
+  const color = categoryColor(category);
+  const icon = React.createElement(componentIcon(type, category), { className: cn('h-3.5 w-3.5', color.text) });
+  return (
+    <div className="flex items-center gap-2 text-left">
+      <span className={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-md ring-1', color.tile)}>
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12px] font-medium leading-4 text-zinc-100">{name}</div>
+        <div className="truncate text-[10px] leading-4 text-zinc-500">{typeLabel(type)}</div>
+      </div>
+      {status === 'added' && <Badge tone="success" className="px-1 text-[10px]">New</Badge>}
+      {status === 'at-risk' && <Badge tone="danger" className="px-1 text-[10px]">Risk</Badge>}
+    </div>
+  );
+}
 
-const getSeverityColor = (severity: string) => {
-  const colors: Record<string, string> = {
-    CRITICAL: 'bg-red-900/20 text-red-300 border-red-700',
-    HIGH: 'bg-orange-900/20 text-orange-300 border-orange-700',
-    MEDIUM: 'bg-yellow-900/20 text-yellow-300 border-yellow-700',
-    LOW: 'bg-blue-900/20 text-blue-300 border-blue-700'
-  };
-  return colors[severity] || 'bg-gray-800 text-gray-300 border-gray-600';
-};
+const nodeStyle = (status: NodeStatus): React.CSSProperties => ({
+  background: '#14171e',
+  border: `1px solid ${status === 'added' ? 'rgb(52 211 153 / 0.6)' : status === 'at-risk' ? 'rgb(248 113 113 / 0.55)' : 'rgb(255 255 255 / 0.13)'}`,
+  borderRadius: 10,
+  padding: 8,
+  width: 190,
+  color: '#e4e4e7',
+  boxShadow: '0 4px 14px rgb(0 0 0 / 0.35)',
+});
+
+function PaneHeader({ icon: Icon, tone, title, meta }: { icon: LucideIcon; tone: 'danger' | 'success'; title: string; meta?: string }) {
+  return (
+    <div className="flex shrink-0 items-center gap-2.5 border-b border-line bg-surface px-4 py-2.5">
+      <Icon className={cn('h-4 w-4', tone === 'danger' ? 'text-red-300' : 'text-emerald-300')} />
+      <h3 className="text-[13px] font-semibold text-zinc-100">{title}</h3>
+      {meta && <span className="truncate text-xs text-zinc-500">{meta}</span>}
+    </div>
+  );
+}
+
+function SideSection({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="mb-2.5 flex items-center gap-2">
+        <Icon className="h-4 w-4 text-zinc-500" />
+        <h4 className="text-sm font-semibold text-zinc-100">{title}</h4>
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export const HealingComparisonView: React.FC<HealingComparisonViewProps> = ({
   healingResult,
@@ -68,31 +118,64 @@ export const HealingComparisonView: React.FC<HealingComparisonViewProps> = ({
   onClose
 }) => {
   const [activeView, setActiveView] = useState<'split' | 'original' | 'healed'>('split');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const titleId = useId();
 
-  // Convert original architecture to ReactFlow format
-  const originalNodes: Node[] = useMemo(() => 
-    originalArchitecture.nodes.map(node => ({
-      id: node.id,
-      type: 'default',
-      position: node.position,
-      data: {
-        label: (
-          <div className="text-center">
-            <div className="text-2xl mb-1">{node.data.icon || '📦'}</div>
-            <div className="text-xs font-medium">{node.data.name || node.data.component_type}</div>
-          </div>
-        )
-      },
-      style: {
-        background: '#1f2937',
-        border: '2px solid #ef4444',
-        borderRadius: '8px',
-        padding: '10px',
-        minWidth: '100px',
-        color: '#f3f4f6'
-      }
-    }))
-  , [originalArchitecture]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const downloadPdfReport = async () => {
+    setIsDownloadingPdf(true);
+    setPdfError('');
+    try {
+      await downloadHealingReport(originalArchitecture.nodes, originalArchitecture.edges);
+    } catch (err) {
+      setPdfError(`Could not download the PDF report: ${errorMessage(err)}`);
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  };
+
+  const analysis = healingResult.vulnerability_analysis;
+  const vulnerableAttacks = useMemo(
+    () => (analysis?.vulnerable_attacks ?? []).filter((attack) => attack.vulnerable),
+    [analysis]
+  );
+
+  // Components that at least one exploitable attack reaches
+  const atRiskIds = useMemo(
+    () => new Set(vulnerableAttacks.flatMap((attack) => attack.affected_components ?? [])),
+    [vulnerableAttacks]
+  );
+
+  const originalIds = useMemo(() => new Set(originalArchitecture.nodes.map((node) => node.id)), [originalArchitecture]);
+  const nameById = useMemo(
+    () => new Map(originalArchitecture.nodes.map((node) => [node.id, node.data?.name || node.id])),
+    [originalArchitecture]
+  );
+
+  const originalNodes: Node[] = useMemo(() =>
+    originalArchitecture.nodes.map(node => {
+      const type = node.data?.component_type || node.data?.type || 'server';
+      const status: NodeStatus = atRiskIds.has(node.id) ? 'at-risk' : 'normal';
+      return {
+        id: node.id,
+        type: 'default',
+        position: node.position,
+        data: {
+          label: <NodeLabel name={node.data?.name || typeLabel(type)} type={type} category={node.data?.category} status={status} />,
+          category: node.data?.category,
+        },
+        style: nodeStyle(status),
+      };
+    })
+  , [originalArchitecture, atRiskIds]);
 
   const originalEdges: Edge[] = useMemo(() =>
     originalArchitecture.edges.map(edge => ({
@@ -100,162 +183,168 @@ export const HealingComparisonView: React.FC<HealingComparisonViewProps> = ({
       source: edge.source,
       target: edge.target,
       type: 'smoothstep',
-      style: { stroke: '#ef4444', strokeWidth: 2 },
+      style: { stroke: EDGE_NEUTRAL, strokeWidth: 1.5 },
       animated: false
     }))
   , [originalArchitecture]);
 
-  // Convert healed architecture to ReactFlow format
   const healedNodes: Node[] = useMemo(() =>
-    healingResult.healed_architecture.nodes.map((node: any, idx: number) => ({
-      id: node.id,
-      type: 'default',
-      position: node.position || { x: (idx % 3) * 200 + 100, y: Math.floor(idx / 3) * 150 + 100 },
-      data: {
-        label: (
-          <div className="text-center">
-            <div className="text-2xl mb-1">
-              {getComponentIcon(node.component_type)}
-            </div>
-            <div className="text-xs font-medium">{node.name || node.component_type}</div>
-            {isSecurityComponent(node.component_type) && (
-              <div className="text-xs text-green-600 mt-1">🛡️ NEW</div>
-            )}
-          </div>
-        )
-      },
-      style: {
-        background: isSecurityComponent(node.component_type) ? '#064e3b' : '#1e3a8a',
-        border: isSecurityComponent(node.component_type) ? '2px solid #22c55e' : '2px solid #3b82f6',
-        borderRadius: '8px',
-        padding: '10px',
-        minWidth: '100px',
-        color: '#f3f4f6'
-      }
-    }))
-  , [healingResult]);
+    (healingResult.healed_architecture?.nodes ?? []).map((node, idx) => {
+      const id = node.id || `node-${idx}`;
+      const type = resolveComponentType(node);
+      const category = node.category || getComponentByType(type)?.category;
+      const status: NodeStatus = originalIds.has(id) ? 'normal' : 'added';
+      return {
+        id,
+        type: 'default',
+        position: node.position || { x: (idx % 3) * 220 + 100, y: Math.floor(idx / 3) * 150 + 100 },
+        data: {
+          label: <NodeLabel name={node.name || node.label || nameById.get(id) || typeLabel(type)} type={type} category={category} status={status} />,
+          category,
+          added: status === 'added',
+        },
+        style: nodeStyle(status),
+      };
+    })
+  , [healingResult, originalIds, nameById]);
 
   const healedEdges: Edge[] = useMemo(() =>
-    healingResult.healed_architecture.connections.map((conn: any) => ({
-      id: conn.id,
-      source: conn.source,
-      target: conn.target,
-      type: 'smoothstep',
-      style: { stroke: '#22c55e', strokeWidth: 2 },
-      animated: conn.type === 'encrypted',
-      label: conn.type === 'encrypted' ? '🔒' : undefined
-    }))
+    (healingResult.healed_architecture?.connections ?? []).map((conn, idx) => {
+      const encrypted = conn.type === 'encrypted' || conn.encrypted === true || conn.properties?.encrypted === true;
+      return {
+        id: conn.id || `edge-${idx}`,
+        source: conn.source,
+        target: conn.target,
+        type: 'smoothstep',
+        style: { stroke: encrypted ? EDGE_SECURED : EDGE_NEUTRAL, strokeWidth: 1.5 },
+        animated: encrypted,
+      };
+    })
   , [healingResult]);
 
+  const story = riskStory(healingResult);
+  const changes = healingChanges(healingResult);
+  const breakdown = analysis?.severity_breakdown;
+  const totalFindings = typeof analysis?.total_vulnerabilities === 'number' ? analysis.total_vulnerabilities : null;
+  const added = healingResult.changes_summary?.components_added;
+  const cost = healingResult.recommendations?.estimated_total_cost;
+  const timeline = healingResult.recommendations?.implementation_timeline;
+
+  const severityRows = (['critical', 'high', 'medium', 'low'] as const)
+    .map((key) => ({ key, count: breakdown?.[key] }))
+    .filter((row): row is { key: typeof row.key; count: number } => typeof row.count === 'number' && Number.isFinite(row.count));
+  const maxSeverity = Math.max(1, ...severityRows.map((row) => row.count));
+
+  const views: Array<{ id: typeof activeView; label: string; icon: LucideIcon }> = [
+    { id: 'split', label: 'Side by side', icon: Columns2 },
+    { id: 'original', label: 'Original', icon: ShieldAlert },
+    { id: 'healed', label: 'Proposed', icon: ShieldCheck },
+  ];
+
+  const flowProps = { fitView: true, minZoom: 0.2, proOptions: { hideAttribution: true } } as const;
+
   return (
-    <div className="fixed inset-0 z-50 bg-gray-900/95 backdrop-blur-sm">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      className="fixed inset-0 z-50 flex flex-col bg-canvas animate-fade-in"
+    >
       {/* Header */}
-      <div className="bg-gray-800 border-b border-gray-700 px-6 py-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-2xl font-bold text-white">Architecture Healing - Comparison View</h2>
-            <p className="text-sm text-gray-300 mt-1">
-              Review vulnerabilities and accept the secured architecture
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-200 text-2xl font-bold"
-          >
-            ×
-          </button>
+      <header className="flex shrink-0 items-center gap-3.5 border-b border-line bg-surface px-5 py-3">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-300 ring-1 ring-emerald-400/25">
+          <GitCompareArrows className="h-[18px] w-[18px]" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h2 id={titleId} className="truncate text-[15px] font-semibold leading-6 text-zinc-50">
+            Architecture Healing · Comparison View
+          </h2>
+          <p className="truncate text-[13px] leading-5 text-zinc-400">
+            Review the original design next to the proposed hardened one, then accept or reject it.
+          </p>
         </div>
 
-        {/* View Toggles */}
-        <div className="flex gap-2 mt-4">
-          <button
-            onClick={() => setActiveView('split')}
-            className={`px-4 py-2 rounded-lg font-medium transition-all ${
-              activeView === 'split'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-700 text-gray-200 hover:bg-gray-600'
-            }`}
-          >
-            ⚔️ Split View
-          </button>
-          <button
-            onClick={() => setActiveView('original')}
-            className={`px-4 py-2 rounded-lg font-medium transition-all ${
-              activeView === 'original'
-                ? 'bg-red-600 text-white'
-                : 'bg-gray-700 text-gray-200 hover:bg-gray-600'
-            }`}
-          >
-            🔴 Vulnerable
-          </button>
-          <button
-            onClick={() => setActiveView('healed')}
-            className={`px-4 py-2 rounded-lg font-medium transition-all ${
-              activeView === 'healed'
-                ? 'bg-green-600 text-white'
-                : 'bg-gray-700 text-gray-200 hover:bg-gray-600'
-            }`}
-          >
-            🛡️ Secured
-          </button>
+        <div role="tablist" aria-label="Layout" className="flex shrink-0 rounded-lg border border-line-strong bg-surface-2 p-0.5">
+          {views.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={activeView === id}
+              onClick={() => setActiveView(id)}
+              className={cn(
+                'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
+                activeView === id ? 'bg-surface-3 text-zinc-50 shadow-sm' : 'text-zinc-400 hover:text-zinc-100'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
         </div>
-      </div>
 
-      {/* Main Content */}
-      <div className="flex h-[calc(100vh-180px)]">
-        {/* Architectures View */}
-        <div className="flex-1 flex">
-          {/* Original Architecture */}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="-mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </header>
+
+      {/* Panes + analysis */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1">
           {(activeView === 'split' || activeView === 'original') && (
-            <div className={`${activeView === 'split' ? 'w-1/2' : 'w-full'} border-r border-gray-700`}>
-              <div className="bg-red-900/20 border-b border-red-700 px-4 py-3">
-                <h3 className="font-semibold text-red-300">❌ Vulnerable Architecture</h3>
-                <p className="text-xs text-red-400 mt-1">
-                  {healingResult.vulnerability_analysis.total_vulnerabilities} vulnerabilities detected
-                </p>
-              </div>
-              <div className="h-full bg-gray-900">
-                <ReactFlow
-                  nodes={originalNodes}
-                  edges={originalEdges}
-                  fitView
-                  attributionPosition="bottom-left"
-                >
-                  <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="#374151" />
-                  <Controls />
+            <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', activeView === 'split' && 'border-r border-line')}>
+              <PaneHeader
+                icon={ShieldAlert}
+                tone="danger"
+                title="Original"
+                meta={[
+                  `${originalArchitecture.nodes.length} components`,
+                  totalFindings !== null ? `${totalFindings} findings` : null,
+                  atRiskIds.size > 0 ? `${atRiskIds.size} at risk` : null,
+                ].filter(Boolean).join(' · ')}
+              />
+              <div className="relative min-h-0 flex-1 overflow-hidden bg-canvas">
+                <ReactFlow nodes={originalNodes} edges={originalEdges} {...flowProps}>
+                  <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="rgb(255 255 255 / 0.08)" />
+                  <Controls showInteractive={false} />
                   <MiniMap
-                    nodeColor={() => '#ef4444'}
-                    maskColor="rgba(31, 41, 55, 0.8)"
+                    pannable
+                    zoomable
+                    nodeColor={(node) => (atRiskIds.has(node.id) ? SEVERITY_COLORS.critical : categoryColor(node.data?.category).hex)}
+                    maskColor="rgb(8 9 12 / 0.75)"
+                    style={{ background: '#0e1015' }}
                   />
                 </ReactFlow>
               </div>
             </div>
           )}
 
-          {/* Healed Architecture */}
           {(activeView === 'split' || activeView === 'healed') && (
-            <div className={activeView === 'split' ? 'w-1/2' : 'w-full'}>
-              <div className="bg-green-900/20 border-b border-green-700 px-4 py-3">
-                <h3 className="font-semibold text-green-300">✅ Secured Architecture</h3>
-                <p className="text-xs text-green-400 mt-1">
-                  +{healingResult.changes_summary.components_added} security components added
-                </p>
-              </div>
-              <div className="h-full bg-gray-900">
-                <ReactFlow
-                  nodes={healedNodes}
-                  edges={healedEdges}
-                  fitView
-                  attributionPosition="bottom-left"
-                >
-                  <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="#374151" />
-                  <Controls />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <PaneHeader
+                icon={ShieldCheck}
+                tone="success"
+                title="Proposed"
+                meta={[
+                  `${healedNodes.length} components`,
+                  typeof added === 'number' && added > 0 ? `+${added} security controls` : null,
+                ].filter(Boolean).join(' · ')}
+              />
+              <div className="relative min-h-0 flex-1 overflow-hidden bg-canvas">
+                <ReactFlow nodes={healedNodes} edges={healedEdges} {...flowProps}>
+                  <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="rgb(255 255 255 / 0.08)" />
+                  <Controls showInteractive={false} />
                   <MiniMap
-                    nodeColor={(node) => {
-                      const nodeData = healingResult.healed_architecture.nodes.find((n: any) => n.id === node.id);
-                      return nodeData && isSecurityComponent(nodeData.component_type) ? '#22c55e' : '#3b82f6';
-                    }}
-                    maskColor="rgba(31, 41, 55, 0.8)"
+                    pannable
+                    zoomable
+                    nodeColor={(node) => (node.data?.added ? EDGE_SECURED : categoryColor(node.data?.category).hex)}
+                    maskColor="rgb(8 9 12 / 0.75)"
+                    style={{ background: '#0e1015' }}
                   />
                 </ReactFlow>
               </div>
@@ -263,134 +352,105 @@ export const HealingComparisonView: React.FC<HealingComparisonViewProps> = ({
           )}
         </div>
 
-        {/* Analysis Panel */}
-        <div className="w-96 bg-gray-800 border-l border-gray-700 overflow-y-auto">
-          <div className="p-6 space-y-6">
-            {/* Risk Summary */}
-            <div>
-              <h4 className="font-semibold text-lg mb-3 text-white">📊 Risk Assessment</h4>
-              <div className="space-y-3">
-                <div className="bg-gray-900 p-3 rounded-lg border border-gray-700">
-                  <div className="text-sm text-gray-400">Overall Risk Score</div>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-3xl font-bold text-red-600">
-                      {healingResult.vulnerability_analysis.overall_risk_score}
-                    </span>
-                    <span className="text-sm text-green-600">
-                      → {100 - parseInt(healingResult.recommendations.risk_reduction.replace('%', ''))}
-                    </span>
-                  </div>
-                  <div className="text-xs text-gray-500 mt-1">
-                    {healingResult.recommendations.risk_reduction} reduction after remediation
-                  </div>
-                </div>
+        {/* Analysis panel */}
+        <aside className="hidden w-[340px] shrink-0 overflow-y-auto border-l border-line bg-surface lg:block">
+          <div className="space-y-6 p-5">
+            {story.before !== null && (
+              <SideSection icon={TrendingDown} title="Risk score">
+                <RiskBeforeAfter story={story} compact />
+              </SideSection>
+            )}
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div className={`p-2 rounded border ${getSeverityColor('CRITICAL')}`}>
-                    <div className="text-xs">Critical</div>
-                    <div className="text-xl font-bold">
-                      {healingResult.vulnerability_analysis.severity_breakdown.critical}
-                    </div>
-                  </div>
-                  <div className={`p-2 rounded border ${getSeverityColor('HIGH')}`}>
-                    <div className="text-xs">High</div>
-                    <div className="text-xl font-bold">
-                      {healingResult.vulnerability_analysis.severity_breakdown.high}
-                    </div>
-                  </div>
-                  <div className={`p-2 rounded border ${getSeverityColor('MEDIUM')}`}>
-                    <div className="text-xs">Medium</div>
-                    <div className="text-xl font-bold">
-                      {healingResult.vulnerability_analysis.severity_breakdown.medium}
-                    </div>
-                  </div>
-                  <div className={`p-2 rounded border ${getSeverityColor('LOW')}`}>
-                    <div className="text-xs">Low</div>
-                    <div className="text-xl font-bold">
-                      {healingResult.vulnerability_analysis.severity_breakdown.low}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Key Vulnerabilities */}
-            <div>
-              <h4 className="font-semibold text-lg mb-3 text-white">🎯 Top Vulnerabilities</h4>
-              <div className="space-y-2">
-                {healingResult.vulnerability_analysis.vulnerable_attacks
-                  .filter(attack => attack.vulnerable)
-                  .slice(0, 5)
-                  .map((attack, idx) => (
-                    <div key={idx} className="bg-red-900/20 p-3 rounded border border-red-700 text-sm">
-                      <div className="font-medium text-red-300">{attack.attack_name}</div>
-                      <div className="text-xs text-red-400 mt-1">{attack.impact}</div>
+            {severityRows.length > 0 && (
+              <SideSection icon={ShieldAlert} title="Findings by severity">
+                <div className="space-y-2">
+                  {severityRows.map(({ key, count }) => (
+                    <div key={key} className="flex items-center gap-3">
+                      <span className="w-16 text-xs capitalize text-zinc-400">{key}</span>
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${(count / maxSeverity) * 100}%`, backgroundColor: SEVERITY_COLORS[key] }}
+                        />
+                      </div>
+                      <span className="w-6 text-right font-mono text-xs tabular-nums text-zinc-300">{count}</span>
                     </div>
                   ))}
-              </div>
-            </div>
+                </div>
+              </SideSection>
+            )}
 
-            {/* Security Improvements */}
-            <div>
-              <h4 className="font-semibold text-lg mb-3 text-white">🛡️ Security Enhancements</h4>
-              <div className="space-y-2">
-                {healingResult.changes_summary.security_controls_added.slice(0, 5).map((control, idx) => (
-                  <div key={idx} className="bg-green-900/20 p-2 rounded border border-green-700 flex items-center gap-2">
-                    <span className="text-lg">{getComponentIcon(control)}</span>
-                    <span className="text-sm text-green-300">{control.replace(/_/g, ' ').toUpperCase()}</span>
+            <SideSection icon={ShieldPlus} title="Proposed changes">
+              <ChangeList changes={changes} />
+            </SideSection>
+
+            {vulnerableAttacks.length > 0 && (
+              <SideSection icon={Target} title="Top vulnerabilities">
+                <ul className="space-y-2">
+                  {vulnerableAttacks.slice(0, 5).map((attack, idx) => {
+                    const affected = (attack.affected_components ?? []).map((id) => nameById.get(id) ?? id);
+                    return (
+                      <li key={`${attack.attack_id ?? "attack"}-${idx}`} className="rounded-xl border border-line bg-surface-2 px-3.5 py-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-[13px] font-medium text-zinc-100">{attack.attack_name}</span>
+                          <SeverityBadge severity={attack.severity} />
+                        </div>
+                        {attack.impact && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{attack.impact}</p>}
+                        {affected.length > 0 && (
+                          <p className="mt-1.5 truncate text-[11px] text-zinc-500">Affects {affected.join(', ')}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </SideSection>
+            )}
+
+            {(cost || timeline) && (
+              <div className="grid grid-cols-2 gap-2">
+                {cost && (
+                  <div className="rounded-xl border border-line bg-surface-2 p-3">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                      <Coins className="h-3.5 w-3.5" />Cost
+                    </div>
+                    <div className="mt-1.5 text-[13px] font-semibold text-zinc-100">{cost}</div>
                   </div>
-                ))}
+                )}
+                {timeline && (
+                  <div className="rounded-xl border border-line bg-surface-2 p-3">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                      <CalendarClock className="h-3.5 w-3.5" />Timeline
+                    </div>
+                    <div className="mt-1.5 text-[13px] font-semibold text-zinc-100">{timeline}</div>
+                  </div>
+                )}
               </div>
-            </div>
-
-            {/* Implementation Cost */}
-            <div className="bg-blue-900/20 p-4 rounded-lg border border-blue-700">
-              <h4 className="font-semibold text-blue-300 mb-2">💰 Implementation</h4>
-              <div className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-blue-400">Timeline:</span>
-                  <span className="font-medium text-blue-200">
-                    {healingResult.recommendations.implementation_timeline}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-blue-400">Est. Cost:</span>
-                  <span className="font-medium text-blue-200">
-                    {healingResult.recommendations.estimated_total_cost}
-                  </span>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
-        </div>
+        </aside>
       </div>
 
-      {/* Footer Actions */}
-      <div className="bg-gray-800 border-t border-gray-700 px-6 py-4 flex items-center justify-between">
-        <button
-          onClick={() => {
-            alert('PDF download will be implemented next!');
-          }}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium transition-colors"
-        >
-          📄 Download Full Report (PDF)
-        </button>
-
-        <div className="flex gap-3">
-          <button
-            onClick={onReject}
-            className="bg-gray-600 hover:bg-gray-700 text-white px-6 py-2 rounded-lg font-medium transition-colors"
-          >
-            ❌ Reject
-          </button>
-          <button
-            onClick={onAccept}
-            className="bg-green-600 hover:bg-green-700 text-white px-8 py-2 rounded-lg font-medium shadow-lg transition-colors"
-          >
-            ✅ Accept Secured Architecture
-          </button>
+      {/* Footer: always above the React Flow panes */}
+      <footer className="relative z-10 flex shrink-0 items-center justify-between gap-3 border-t border-line bg-surface px-5 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Button variant="secondary" onClick={downloadPdfReport} disabled={isDownloadingPdf}>
+            {isDownloadingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+            {isDownloadingPdf ? 'Preparing report…' : 'Download Report (PDF)'}
+          </Button>
+          {pdfError && <span role="alert" className="truncate text-[13px] text-red-300">{pdfError}</span>}
         </div>
-      </div>
+
+        <div className="flex shrink-0 gap-2">
+          <Button variant="secondary" onClick={onReject}>
+            <X className="h-4 w-4" />
+            Reject
+          </Button>
+          <Button variant="success" onClick={onAccept}>
+            <Check className="h-4 w-4" />
+            Accept Secured Architecture
+          </Button>
+        </div>
+      </footer>
     </div>
   );
 };

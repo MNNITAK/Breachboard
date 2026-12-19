@@ -54,12 +54,17 @@ try:
     from generate_suggestions import generate_suggestions
     CASE_STUDY_AVAILABLE = True
     print("✅ VCDB Case Study Analysis loaded successfully")
-except ImportError as e:
+except Exception as e:  # missing packages or a missing index file must not stop startup
     print(f"⚠️  VCDB Case Study Analysis not available: {e}")
     CASE_STUDY_AVAILABLE = False
 
 # Configuration
-GROQ_API_KEY = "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"
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+if not GROQ_API_KEY:
+    raise SystemExit(
+        "GROQ_API_KEY is not set. This optional LLM service needs a Groq API key in the environment. "
+        "The rule-based service (security_agent_rulebased.py) needs no key."
+    )
 GROQ_MODEL = "qwen/qwen3-32b"
 
 app = FastAPI(title="InsightX Security Agent API with Virtual Sandbox", version="1.0.0")
@@ -67,7 +72,7 @@ app = FastAPI(title="InsightX Security Agent API with Virtual Sandbox", version=
 # Enable CORS for frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],  # Next.js dev server
+    allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -2178,6 +2183,8 @@ def health_check():
 if __name__ == "__main__":
     print("🚀 Starting InsightX Security Agent API Server...")
     print(f"📡 Model: {GROQ_MODEL}")
-    print(f"🔗 API will be available at: http://localhost:8080")
-    print(f"📖 Docs available at: http://localhost:8080/docs")
-    uvicorn.run(app, host="0.0.0.0", port=8080, log_level="info")
+    llm_host = os.environ.get("LLM_API_HOST", "127.0.0.1")
+    llm_port = int(os.environ.get("LLM_API_PORT", "8080"))
+    print(f"🔗 API will be available at: http://{llm_host}:{llm_port}")
+    print(f"📖 Docs available at: http://{llm_host}:{llm_port}/docs")
+    uvicorn.run(app, host=llm_host, port=llm_port, log_level="info")

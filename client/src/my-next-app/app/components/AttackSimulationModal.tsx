@@ -1,21 +1,30 @@
 /**
- * Cyber Attack Simulation Component
- * Dark-themed modal for configuring and running attack simulations
+ * Cyber Attack Simulation
+ * Pick an attack from the catalog, configure its parameters and run it against the architecture.
  */
 
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
+import { Crosshair, Loader2, Search, SearchX, Swords, Target, TriangleAlert } from 'lucide-react';
+import { Node } from 'reactflow';
 import {
   AttackData,
   AttackDefinition,
   ConfiguredAttack,
   AttackParameter,
+  AttackParameterValue,
   AttackCategory,
+  AttackDifficulty,
 } from '../types/attack';
+import { filterNodesBySelector, nodeOptionLabel } from '../utils/nodeSelector';
 import { attackStorage } from '../utils/attackStorage';
-import { Node } from 'reactflow';
+import { humanize } from '../utils/componentVisuals';
+import { cn } from '../utils/cn';
 import { CustomNodeData } from '../types';
+import { Modal } from './ui/modal';
+import { Button } from './ui/button';
+import { Badge, type BadgeTone } from './ui/badge';
 
 interface AttackSimulationModalProps {
   isOpen: boolean;
@@ -23,6 +32,29 @@ interface AttackSimulationModalProps {
   nodes: Node<CustomNodeData>[]; // Available nodes for selection
   onRunAttack: (attack: ConfiguredAttack) => void;
 }
+
+const DIFFICULTY_TONES: Record<AttackDifficulty, BadgeTone> = {
+  easy: 'success',
+  medium: 'warning',
+  hard: 'danger',
+};
+
+function difficultyTone(difficulty: string | undefined): BadgeTone {
+  return (difficulty && DIFFICULTY_TONES[difficulty as AttackDifficulty]) || 'neutral';
+}
+
+function formatDuration(seconds: number | undefined): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
+}
+
+const fieldClass =
+  'w-full rounded-lg border border-line-strong bg-surface-2 px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/25';
+const inputClass = cn(fieldClass, 'h-9');
+const overline = 'text-[11px] font-medium uppercase tracking-wider text-zinc-500';
 
 export const AttackSimulationModal: React.FC<AttackSimulationModalProps> = ({
   isOpen,
@@ -32,39 +64,39 @@ export const AttackSimulationModal: React.FC<AttackSimulationModalProps> = ({
 }) => {
   const [attackCatalog, setAttackCatalog] = useState<AttackData | null>(null);
   const [selectedAttack, setSelectedAttack] = useState<AttackDefinition | null>(null);
-  const [attackParameters, setAttackParameters] = useState<{ [key: string]: any }>({});
+  const [attackParameters, setAttackParameters] = useState<Record<string, AttackParameterValue>>({});
+  const [catalogError, setCatalogError] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<AttackCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const fieldIdPrefix = useId();
 
-  // Load attack catalog on mount
+  // Load the attack catalog the first time the modal opens
   useEffect(() => {
-    const loadCatalog = async () => {
-      const catalog = await attackStorage.loadAttackCatalog();
+    if (!isOpen || attackCatalog) return;
+    let cancelled = false;
+    attackStorage.loadAttackCatalog().then((catalog) => {
+      if (cancelled) return;
       setAttackCatalog(catalog);
+      setCatalogError(catalog === null);
+    });
+    return () => {
+      cancelled = true;
     };
-    if (isOpen) {
-      loadCatalog();
-    }
-  }, [isOpen]);
-
-  // Initialize parameters when attack is selected
-  useEffect(() => {
-    if (selectedAttack) {
-      const defaultParams: { [key: string]: any } = {};
-      Object.entries(selectedAttack.user_configurable_parameters).forEach(([key, param]) => {
-        if ('default' in param) {
-          defaultParams[key] = param.default;
-        }
-      });
-      setAttackParameters(defaultParams);
-    }
-  }, [selectedAttack]);
+  }, [isOpen, attackCatalog]);
 
   const handleAttackSelect = (attack: AttackDefinition) => {
+    // Start each attack from its catalog defaults
+    const defaultParams: Record<string, AttackParameterValue> = {};
+    Object.entries(attack.user_configurable_parameters).forEach(([key, param]) => {
+      if ('default' in param) {
+        defaultParams[key] = param.default;
+      }
+    });
     setSelectedAttack(attack);
+    setAttackParameters(defaultParams);
   };
 
-  const handleParameterChange = (paramName: string, value: any) => {
+  const handleParameterChange = (paramName: string, value: AttackParameterValue) => {
     setAttackParameters((prev) => ({
       ...prev,
       [paramName]: value,
@@ -100,245 +132,344 @@ export const AttackSimulationModal: React.FC<AttackSimulationModalProps> = ({
 
   if (!isOpen) return null;
 
+  const isLoadingCatalog = !attackCatalog && !catalogError;
+  const parameterEntries = selectedAttack ? Object.entries(selectedAttack.user_configurable_parameters) : [];
+  const duration = formatDuration(selectedAttack?.typical_duration_seconds);
+
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl w-full max-w-7xl max-h-[90vh] overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-700 bg-gradient-to-r from-red-900/20 to-gray-900">
-          <div>
-            <h2 className="text-2xl font-bold text-white flex items-center gap-3">
-              <span className="text-3xl">🎯</span>
-              Cyber Attack Simulation
-            </h2>
-            <p className="text-gray-400 text-sm mt-1">
-              Configure and test security vulnerabilities against your architecture
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white transition-colors text-2xl w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-800"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="flex flex-1 overflow-hidden">
-          {/* Left Panel - Attack List */}
-          <div className="w-1/3 border-r border-gray-700 flex flex-col">
-            {/* Filters */}
-            <div className="p-4 border-b border-gray-700 space-y-3">
-              <input
-                type="text"
-                placeholder="🔍 Search attacks..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
-              />
-              
-              <select
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value as AttackCategory | 'all')}
-                className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
-              >
-                <option value="all">All Categories</option>
-                {attackCatalog?.attack_catalog.categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat.replace(/_/g, ' ').toUpperCase()}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Attack List */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-2">
-              {filteredAttacks?.map((attack) => (
-                <button
-                  key={attack.attack_id}
-                  onClick={() => handleAttackSelect(attack)}
-                  className={`w-full p-4 rounded-lg border text-left transition-all duration-200 ${
-                    selectedAttack?.attack_id === attack.attack_id
-                      ? 'bg-blue-600 border-blue-500'
-                      : 'bg-gray-800 border-gray-700 hover:bg-gray-700 hover:border-gray-600'
-                  }`}
-                >
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="font-medium text-white">{attack.attack_name}</div>
-                    <span
-                      className={`px-2 py-1 rounded text-xs ${
-                        attack.difficulty === 'easy'
-                          ? 'bg-green-600 text-white'
-                          : attack.difficulty === 'medium'
-                          ? 'bg-yellow-600 text-white'
-                          : 'bg-red-600 text-white'
-                      }`}
-                    >
-                      {attack.difficulty}
-                    </span>
-                  </div>
-                  <div className="text-sm text-gray-300 line-clamp-2">{attack.description}</div>
-                  <div className="flex items-center gap-2 mt-2 text-xs text-gray-400">
-                    <span className="px-2 py-1 bg-gray-700 rounded">{attack.category}</span>
-                    <span>{attack.mitre_attack_id}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Right Panel - Attack Configuration */}
-          <div className="flex-1 flex flex-col">
+    <Modal
+      onClose={onClose}
+      icon={Crosshair}
+      tone="danger"
+      size="xl"
+      title="Cyber Attack Simulation"
+      description="Configure an attack and test how your architecture holds up against it"
+      padded={false}
+      footer={
+        <>
+          <div className="mr-auto min-w-0 truncate text-[13px] text-zinc-500">
             {selectedAttack ? (
               <>
-                {/* Attack Details */}
-                <div className="p-6 border-b border-gray-700">
-                  <h3 className="text-xl font-bold text-white mb-2">{selectedAttack.attack_name}</h3>
-                  <p className="text-gray-300 mb-4">{selectedAttack.description}</p>
-                  
-                  <div className="grid grid-cols-3 gap-4 text-sm">
-                    <div className="bg-gray-800 p-3 rounded-lg">
-                      <div className="text-gray-400">Category</div>
-                      <div className="text-white font-medium capitalize">
-                        {selectedAttack.category.replace(/_/g, ' ')}
-                      </div>
-                    </div>
-                    <div className="bg-gray-800 p-3 rounded-lg">
-                      <div className="text-gray-400">Duration</div>
-                      <div className="text-white font-medium">
-                        {selectedAttack.typical_duration_seconds}s
-                      </div>
-                    </div>
-                    <div className="bg-gray-800 p-3 rounded-lg">
-                      <div className="text-gray-400">Detection</div>
-                      <div className="text-white font-medium capitalize">
-                        {selectedAttack.detection_difficulty}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Parameters Configuration */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-4">
-                  <h4 className="text-lg font-bold text-white mb-4">Configure Attack Parameters</h4>
-                  
-                  {Object.entries(selectedAttack.user_configurable_parameters).map(
-                    ([paramName, param]) => (
-                      <div key={paramName} className="space-y-2">
-                        <label className="block text-sm font-medium text-white">
-                          {param.label}
-                          {param.required && <span className="text-red-400 ml-1">*</span>}
-                        </label>
-                        {param.description && (
-                          <p className="text-xs text-gray-400">{param.description}</p>
-                        )}
-                        
-                        <AttackParameterInput
-                          parameter={param}
-                          value={attackParameters[paramName]}
-                          onChange={(value) => handleParameterChange(paramName, value)}
-                          nodes={nodes}
-                        />
-                      </div>
-                    )
-                  )}
-                </div>
-
-                {/* Footer - Run Attack */}
-                <div className="p-6 border-t border-gray-700 bg-gray-800/50">
-                  <button
-                    onClick={handleRunAttack}
-                    className="w-full px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-bold rounded-lg transition-colors flex items-center justify-center gap-2"
-                  >
-                    <span>⚡</span>
-                    Run Attack Simulation
-                  </button>
-                </div>
+                <span className="text-zinc-300">{selectedAttack.attack_name}</span>
+                {parameterEntries.length > 0 &&
+                  ` · ${parameterEntries.length} parameter${parameterEntries.length === 1 ? '' : 's'}`}
               </>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-gray-400">
-                <div className="text-center">
-                  <div className="text-6xl mb-4">🎯</div>
-                  <div className="text-xl">Select an attack to configure</div>
-                </div>
-              </div>
+              'Select an attack to configure'
             )}
           </div>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={handleRunAttack} disabled={!selectedAttack}>
+            <Swords className="h-4 w-4" />
+            Run Attack Simulation
+          </Button>
+        </>
+      }
+    >
+      <div className="grid h-[min(68vh,680px)] grid-cols-1 md:grid-cols-[minmax(300px,380px)_1fr]">
+        {/* Attack list */}
+        <div className="flex min-h-0 flex-col border-b border-line md:border-b-0 md:border-r">
+          <div className="space-y-2 border-b border-line p-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="search"
+                aria-label="Search attacks"
+                placeholder="Search attacks..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className={cn(inputClass, 'pl-9')}
+              />
+            </div>
+            <select
+              aria-label="Filter by category"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value as AttackCategory | 'all')}
+              className={inputClass}
+            >
+              <option value="all">All categories</option>
+              {attackCatalog?.attack_catalog.categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {humanize(cat)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex items-center justify-between px-4 pb-1 pt-3">
+            <span className={overline}>Attacks</span>
+            {filteredAttacks && (
+              <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                {filteredAttacks.length}
+                {attackCatalog && filteredAttacks.length !== attackCatalog.attacks.length &&
+                  ` / ${attackCatalog.attacks.length}`}
+              </span>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-4 pt-2">
+            {catalogError && (
+              <div
+                role="alert"
+                className="flex gap-2.5 rounded-lg border border-red-400/25 bg-red-500/[0.07] px-3.5 py-3 text-[13px] text-red-200"
+              >
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>The attack catalog could not be loaded. Reload the page to try again.</span>
+              </div>
+            )}
+
+            {isLoadingCatalog && (
+              <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-zinc-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading attack catalog...
+              </div>
+            )}
+
+            {filteredAttacks?.length === 0 && (
+              <EmptyState
+                icon={SearchX}
+                title="No attacks match"
+                hint="Try a different search or category."
+                className="py-12"
+              />
+            )}
+
+            {filteredAttacks?.map((attack) => {
+              const selected = selectedAttack?.attack_id === attack.attack_id;
+              return (
+                <button
+                  key={attack.attack_id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => handleAttackSelect(attack)}
+                  className={cn(
+                    'w-full rounded-xl border p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+                    selected
+                      ? 'border-indigo-400/50 bg-accent-soft ring-1 ring-indigo-400/30'
+                      : 'border-line bg-surface-2 hover:border-line-strong hover:bg-surface-3'
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-[13px] font-medium leading-5 text-zinc-100">{attack.attack_name}</span>
+                    {attack.difficulty && (
+                      <Badge tone={difficultyTone(attack.difficulty)} className="capitalize">
+                        {attack.difficulty}
+                      </Badge>
+                    )}
+                  </div>
+                  {attack.description && (
+                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-zinc-400">{attack.description}</p>
+                  )}
+                  <div className="mt-2.5 flex items-center gap-2">
+                    {attack.category && <Badge tone="neutral">{humanize(attack.category)}</Badge>}
+                    {attack.mitre_attack_id && (
+                      <span className="font-mono text-[11px] tabular-nums text-zinc-500">{attack.mitre_attack_id}</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Configuration */}
+        <div className="min-h-0 overflow-y-auto">
+          {selectedAttack ? (
+            <div className="space-y-6 px-6 py-5">
+              <section>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-semibold text-zinc-50">{selectedAttack.attack_name}</h3>
+                  {selectedAttack.mitre_attack_id && (
+                    <Badge tone="neutral" className="font-mono tabular-nums">
+                      {selectedAttack.mitre_attack_id}
+                    </Badge>
+                  )}
+                </div>
+                {selectedAttack.description && (
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">{selectedAttack.description}</p>
+                )}
+
+                <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  {selectedAttack.category && (
+                    <Stat label="Category">{humanize(selectedAttack.category)}</Stat>
+                  )}
+                  {selectedAttack.difficulty && (
+                    <Stat label="Difficulty">
+                      <Badge tone={difficultyTone(selectedAttack.difficulty)} className="capitalize">
+                        {selectedAttack.difficulty}
+                      </Badge>
+                    </Stat>
+                  )}
+                  {selectedAttack.detection_difficulty && (
+                    <Stat label="Detection">
+                      <span className="capitalize">{selectedAttack.detection_difficulty}</span>
+                    </Stat>
+                  )}
+                  {duration && (
+                    <Stat label="Typical duration">
+                      <span className="font-mono tabular-nums">{duration}</span>
+                    </Stat>
+                  )}
+                </dl>
+              </section>
+
+              <section>
+                <h4 className="text-sm font-semibold text-zinc-100">Parameters</h4>
+                {parameterEntries.length === 0 ? (
+                  <p className="mt-2 text-[13px] text-zinc-500">This attack has no configurable parameters.</p>
+                ) : (
+                  <div className="mt-3 space-y-4">
+                    {parameterEntries.map(([paramName, param]) => {
+                      const fieldId = `${fieldIdPrefix}-${paramName}`;
+                      return (
+                        <div key={paramName} className="space-y-1.5">
+                          <label htmlFor={fieldId} className="block text-[13px] font-medium text-zinc-200">
+                            {param.label}
+                            {param.required && <span className="ml-1 text-red-400">*</span>}
+                          </label>
+                          {param.description && <p className="text-xs text-zinc-500">{param.description}</p>}
+                          <AttackParameterInput
+                            id={fieldId}
+                            parameter={param}
+                            value={attackParameters[paramName]}
+                            onChange={(value) => handleParameterChange(paramName, value)}
+                            nodes={nodes}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          ) : (
+            <EmptyState
+              icon={Target}
+              title="Select an attack to configure"
+              hint="Pick an attack from the list to see its details and set its parameters."
+              className="h-full"
+            />
+          )}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 };
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-xl border border-line bg-surface-2 px-3 py-2.5">
+      <dt className={overline}>{label}</dt>
+      <dd className="mt-1 text-[13px] font-medium text-zinc-200">{children}</dd>
+    </div>
+  );
+}
+
+function EmptyState({
+  icon: Icon,
+  title,
+  hint,
+  className,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  title: string;
+  hint: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex flex-col items-center justify-center px-6 text-center', className)}>
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] text-zinc-400">
+        <Icon className="h-4 w-4" />
+      </div>
+      <p className="mt-3 text-sm text-zinc-300">{title}</p>
+      <p className="mt-1 max-w-xs text-[13px] text-zinc-500">{hint}</p>
+    </div>
+  );
+}
 
 /**
  * Parameter Input Component
  */
 interface AttackParameterInputProps {
+  id: string;
   parameter: AttackParameter;
-  value: any;
-  onChange: (value: any) => void;
+  value: AttackParameterValue;
+  onChange: (value: AttackParameterValue) => void;
   nodes: Node<CustomNodeData>[];
 }
 
 const AttackParameterInput: React.FC<AttackParameterInputProps> = ({
+  id,
   parameter,
   value,
   onChange,
   nodes,
 }) => {
+  const selectedOptions = (e: React.ChangeEvent<HTMLSelectElement>) =>
+    Array.from(e.target.selectedOptions, (option) => option.value).filter(Boolean);
+
   switch (parameter.type) {
     case 'text':
       return (
         <input
+          id={id}
           type="text"
-          value={value || ''}
+          value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
+          className={inputClass}
         />
       );
 
     case 'textarea':
       return (
         <textarea
-          value={value || ''}
+          id={id}
+          value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value)}
           rows={4}
-          className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
+          className={cn(fieldClass, 'py-2 font-mono text-[13px]')}
         />
       );
 
     case 'number':
-    case 'slider':
-      const numParam = parameter as any;
+    case 'slider': {
+      const fallback = Number.isFinite(parameter.default) ? parameter.default : Number.isFinite(parameter.min) ? parameter.min : 0;
+      const current = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
       return (
-        <div className="space-y-2">
+        <div className="flex items-center gap-3">
           <input
             type="range"
-            min={numParam.min}
-            max={numParam.max}
-            value={value || numParam.default}
+            aria-label={parameter.label}
+            min={parameter.min}
+            max={parameter.max}
+            value={current}
             onChange={(e) => onChange(Number(e.target.value))}
-            className="w-full"
+            className="h-1.5 flex-1 cursor-pointer accent-indigo-500"
           />
           <input
+            id={id}
             type="number"
-            min={numParam.min}
-            max={numParam.max}
-            value={value || numParam.default}
+            min={parameter.min}
+            max={parameter.max}
+            value={current}
             onChange={(e) => onChange(Number(e.target.value))}
-            className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
+            className={cn(inputClass, 'w-24 font-mono tabular-nums')}
           />
         </div>
       );
+    }
 
     case 'select':
-      const selectParam = parameter as any;
       return (
         <select
-          value={value || selectParam.default}
+          id={id}
+          value={typeof value === 'string' ? value : parameter.default}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
+          className={inputClass}
         >
-          {selectParam.options.map((option: string) => (
+          {parameter.options.map((option) => (
             <option key={option} value={option}>
               {option}
             </option>
@@ -347,68 +478,85 @@ const AttackParameterInput: React.FC<AttackParameterInputProps> = ({
       );
 
     case 'multiselect':
-      const multiSelectParam = parameter as any;
       return (
         <select
+          id={id}
           multiple
-          value={value || multiSelectParam.default}
-          onChange={(e) => {
-            const selected = Array.from(e.target.selectedOptions, (option) => option.value);
-            onChange(selected);
-          }}
-          className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none min-h-[100px]"
+          value={Array.isArray(value) ? value : parameter.default}
+          onChange={(e) => onChange(selectedOptions(e))}
+          className={cn(fieldClass, 'min-h-[104px] py-1.5')}
         >
-          {multiSelectParam.options.map((option: string) => (
-            <option key={option} value={option}>
+          {parameter.options.map((option) => (
+            <option key={option} value={option} className="rounded px-1.5 py-1">
               {option}
             </option>
           ))}
         </select>
       );
 
-
-    
     case 'boolean':
-      const boolParam = parameter as any;
       return (
-        <label className="flex items-center gap-3 cursor-pointer">
+        <label className="inline-flex cursor-pointer items-center gap-2.5 text-[13px] text-zinc-300">
           <input
+            id={id}
             type="checkbox"
-            checked={value !== undefined ? value : boolParam.default}
+            checked={typeof value === 'boolean' ? value : parameter.default}
             onChange={(e) => onChange(e.target.checked)}
-            className="w-5 h-5 bg-gray-800 border-gray-700 rounded focus:ring-blue-500"
+            className="h-4 w-4 cursor-pointer rounded border-line-strong accent-indigo-500"
           />
-          <span className="text-gray-300">Enable</span>
+          Enabled
         </label>
       );
 
-    case 'node_selector':
-      const nodeSelectorParam = parameter as any;
-      const filteredNodes = nodeSelectorParam.filter
-        ? nodes.filter((n) => {
-            const [filterType, filterValue] = nodeSelectorParam.filter.split(':');
-            if (filterType === 'type') {
-              return n.data.type === filterValue;
-            }
-            return true;
-          })
-        : nodes;
+    case 'node_selector': {
+      const matchingNodes = filterNodesBySelector(nodes, parameter.filter);
+      if (matchingNodes.length === 0) {
+        return (
+          <div className="flex gap-2.5 rounded-lg border border-amber-400/25 bg-amber-500/[0.07] px-3.5 py-3 text-[13px] text-amber-200">
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              {nodes.length === 0
+                ? 'Add components to the canvas to choose a target.'
+                : `No component on the canvas matches this target (${parameter.filter}).`}
+            </div>
+          </div>
+        );
+      }
+
+      if (parameter.multiple) {
+        return (
+          <select
+            id={id}
+            multiple
+            value={Array.isArray(value) ? value : []}
+            onChange={(e) => onChange(selectedOptions(e))}
+            className={cn(fieldClass, 'min-h-[104px] py-1.5')}
+          >
+            {matchingNodes.map((node) => (
+              <option key={node.id} value={node.id} className="rounded px-1.5 py-1">
+                {nodeOptionLabel(node)}
+              </option>
+            ))}
+          </select>
+        );
+      }
 
       return (
         <select
-          value={value || ''}
+          id={id}
+          value={typeof value === 'string' ? value : ''}
           onChange={(e) => onChange(e.target.value)}
-          multiple={nodeSelectorParam.multiple}
-          className="w-full px-4 py-2 bg-gray-800 text-white rounded-lg border border-gray-700 focus:border-blue-500 focus:outline-none"
+          className={inputClass}
         >
-          <option value="">Select node...</option>
-          {filteredNodes.map((node) => (
+          <option value="">Select a component...</option>
+          {matchingNodes.map((node) => (
             <option key={node.id} value={node.id}>
-              {(node.data as any).label || node.id} ({node.data.type})
+              {nodeOptionLabel(node)}
             </option>
           ))}
         </select>
       );
+    }
 
     default:
       return null;

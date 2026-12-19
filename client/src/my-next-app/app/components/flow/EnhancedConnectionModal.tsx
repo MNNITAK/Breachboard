@@ -1,140 +1,328 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
+import {
+  AlertTriangle, Database, FileUp, Globe, KeyRound, Lock, Network, Search, ShieldAlert, ShieldCheck, Waypoints,
+  type LucideIcon,
+} from 'lucide-react';
+import { EnhancedConnectionConfig, EnhancedConnectionType } from '../../types';
+import { PROTOCOLS, PROTOCOL_GROUPS, getProtocol, type Protocol, type ProtocolGroup } from '../../catalog/protocols';
+import { Modal } from '../ui/modal';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { cn } from '../../utils/cn';
 
 interface EnhancedConnectionModalProps {
-  isOpen: boolean;
   onClose: () => void;
-  onSave: (config: any) => void; // Using any for now to avoid type conflicts
-  connection?: any;
+  onSave: (config: EnhancedConnectionConfig) => void;
+  /** The connection's saved configuration, if it has one. */
+  initialConfig?: EnhancedConnectionConfig;
 }
 
-interface EnhancedConnectionConfig {
-  connection_type: 'database_query' | 'api_call' | 'file_transfer' | 'authentication_flow';
+const ATTACK_VECTOR_KEYS = [
+  'sql_injection',
+  'idor',
+  'path_traversal',
+  'xss',
+  'privilege_escalation',
+] as const;
+
+const ATTACK_VECTORS: { key: (typeof ATTACK_VECTOR_KEYS)[number]; name: string; description: string }[] = [
+  { key: 'sql_injection', name: 'SQL injection', description: 'Malicious SQL executed through user input' },
+  { key: 'idor', name: 'Insecure direct object reference', description: 'Objects reached by tampering with identifiers' },
+  { key: 'path_traversal', name: 'Path traversal', description: 'Restricted file system paths reached via ../ sequences' },
+  { key: 'xss', name: 'Cross-site scripting', description: 'Scripts injected into pages served to users' },
+  { key: 'privilege_escalation', name: 'Privilege escalation', description: 'Users gaining permissions they should not have' },
+];
+
+const CONNECTION_TYPES: Record<EnhancedConnectionType, { label: string; icon: LucideIcon; hint: string; section: string }> = {
+  database_query: {
+    label: 'Database query',
+    icon: Database,
+    hint: 'Database operations, query safety and sensitive tables.',
+    section: 'Database operations',
+  },
+  api_call: {
+    label: 'API call',
+    icon: Globe,
+    hint: 'Endpoint, method, authorisation and the data it exposes.',
+    section: 'API endpoint',
+  },
+  file_transfer: {
+    label: 'File transfer',
+    icon: FileUp,
+    hint: 'Allowed file types, size limits and scanning.',
+    section: 'File transfer',
+  },
+  authentication_flow: {
+    label: 'Authentication flow',
+    icon: KeyRound,
+    hint: 'Password policy, multi-factor authentication and sessions.',
+    section: 'Authentication flow',
+  },
+};
+
+const DB_OPERATIONS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'GRANT'];
+const RISKY_DB_OPERATIONS = new Set(['DELETE', 'DROP', 'ALTER', 'GRANT']);
+const FILE_TYPES = ['images', 'documents', 'executables', 'scripts', 'archives'];
+const RISKY_FILE_TYPES = new Set(['executables', 'scripts']);
+
+const DEFAULT_CONFIG: EnhancedConnectionConfig = {
+  connection_type: 'database_query',
   security_configuration: {
-    encryption: {
-      enabled: boolean;
-      method: string;
-    };
-    authentication: {
-      required: boolean;
-      methods: string[];
-    };
-    access_control: {
-      restrictions: string[];
-      policies: string[];
-    };
-  };
-  database_operations?: {
-    allowed_operations: string[];
-    sensitive_data: string[];
-    parameterized_queries: boolean;
-    query_examples: string[];
-  };
-  api_endpoints?: {
-    public: Array<{
-      path: string;
-      method: string;
-      requires_privilege: string;
-      authorization_checks: boolean;
-      data_returned: string[];
-      vulnerability?: string;
-    }>;
-  };
-  file_transfer_details?: {
-    file_types: string[];
-    max_size_mb: number;
-    antivirus_scanning: boolean;
-    path_restrictions: boolean;
-  };
-  auth_flow_config?: {
-    password_policy: {
-      min_length: number;
-      complexity_required: boolean;
-    };
-    multi_factor: {
-      enabled: boolean;
-      methods: string[];
-    };
-    session_management: {
-      session_timeout: string;
-      concurrent_sessions: number;
-    };
-  };
+    encryption: { enabled: true, method: 'TLS 1.3' },
+    authentication: { required: true, methods: ['username_password'] },
+    access_control: { restrictions: [], policies: [] },
+  },
   properties: {
-    attack_vectors: {
-      [key: string]: {
-        vulnerable: boolean;
-        method?: string;
-        entry_points?: string[];
-        restricted_paths?: string[];
-      };
-    };
-  };
+    attack_vectors: {},
+  },
+};
+
+const INPUT =
+  'h-9 w-full rounded-lg border border-line-strong bg-surface-2 px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/25';
+
+/* ---------- small form building blocks ---------- */
+
+function Section({
+  icon: Icon,
+  title,
+  description,
+  extra,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  description?: string;
+  extra?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section>
+      <div className="mb-3 flex items-start gap-2.5">
+        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
+          {description && <p className="mt-0.5 text-[13px] text-zinc-500">{description}</p>}
+        </div>
+        {extra}
+      </div>
+      {children}
+    </section>
+  );
 }
 
+function Field({
+  label,
+  hint,
+  htmlFor,
+  children,
+  className,
+}: {
+  label: string;
+  hint?: React.ReactNode;
+  htmlFor?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      <label htmlFor={htmlFor} className="mb-1.5 block text-[13px] font-medium text-zinc-300">
+        {label}
+      </label>
+      {children}
+      {hint && <p className="mt-1.5 text-xs text-zinc-500">{hint}</p>}
+    </div>
+  );
+}
+
+/** A labelled on/off switch row. `danger` colours the "on" state red (used for weaknesses). */
+function ToggleRow({
+  label,
+  description,
+  checked,
+  onChange,
+  danger,
+}: {
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  danger?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-center justify-between gap-4 py-3">
+      <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
+        <span className="block text-[13px] font-medium text-zinc-200">{label}</span>
+        {description && <span className="mt-0.5 block text-xs text-zinc-500">{description}</span>}
+      </label>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={cn(
+          'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+          checked ? (danger ? 'bg-red-500' : 'bg-accent') : 'bg-white/[0.12] hover:bg-white/[0.18]'
+        )}
+      >
+        <span
+          className={cn(
+            'inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+            checked ? 'translate-x-[18px]' : 'translate-x-0.5'
+          )}
+        />
+      </button>
+    </div>
+  );
+}
+
+/** Multi-select as toggle chips; risky options turn red when selected. */
+function ChipGroup({
+  options,
+  selected,
+  onToggle,
+  risky,
+  label,
+  mono,
+}: {
+  options: string[];
+  selected: string[];
+  onToggle: (option: string, on: boolean) => void;
+  risky: Set<string>;
+  label: string;
+  mono?: boolean;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+      {options.map((option) => {
+        const on = selected.includes(option);
+        const isRisky = risky.has(option);
+        return (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onToggle(option, !on)}
+            className={cn(
+              'h-7 rounded-md border px-2.5 text-xs font-medium capitalize transition-colors',
+              mono && 'font-mono normal-case',
+              on
+                ? isRisky
+                  ? 'border-red-400/40 bg-red-500/12 text-red-200'
+                  : 'border-indigo-400/50 bg-accent-soft text-indigo-200'
+                : 'border-line-strong bg-surface-2 text-zinc-400 hover:bg-surface-3 hover:text-zinc-100'
+            )}
+          >
+            {option}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Protocols grouped in display order, keeping only those matching the filter (plus the selected one). */
+function groupProtocols(query: string, selectedId: string | undefined): [ProtocolGroup, Protocol[]][] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (p: Protocol) => {
+    if (p.id === selectedId || terms.length === 0) return true;
+    const haystack = `${p.id} ${p.label} ${p.group} ${p.defaultPort ?? ''} ${p.transport}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  };
+  return PROTOCOL_GROUPS.map(
+    (group): [ProtocolGroup, Protocol[]] => [group, PROTOCOLS.filter((p) => p.group === group && matches(p))]
+  ).filter(([, items]) => items.length > 0);
+}
+
+function Card({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <div className={cn('rounded-xl border border-line bg-surface-2 px-4', className)}>{children}</div>;
+}
+
+/**
+ * Mount this only while a connection is being edited, keyed by the connection
+ * id. All form state is initialised from `initialConfig` once, on mount, so
+ * each connection opens with its own saved values and nothing leaks between
+ * connections.
+ */
 const EnhancedConnectionModal: React.FC<EnhancedConnectionModalProps> = ({
-  isOpen,
   onClose,
   onSave,
-  connection
+  initialConfig,
 }) => {
-  const [activeTab, setActiveTab] = useState('basic');
-  const [config, setConfig] = useState<EnhancedConnectionConfig>({
-    connection_type: 'database_query',
-    security_configuration: {
-      encryption: { enabled: true, method: 'TLS 1.3' },
-      authentication: { required: true, methods: ['username_password'] },
-      access_control: { restrictions: [], policies: [] }
-    },
-    properties: {
-      attack_vectors: {}
-    }
-  });
+  const saved = initialConfig;
+  const savedEndpoint = saved?.api_endpoints?.public?.[0];
+  const fieldId = useId();
+
+  const [config, setConfig] = useState<EnhancedConnectionConfig>(saved ?? DEFAULT_CONFIG);
+  const [protocolQuery, setProtocolQuery] = useState('');
 
   // Database operations state
-  const [dbOperations, setDbOperations] = useState<string[]>(['SELECT']);
-  const [sensitiveData, setSensitiveData] = useState('');
-  const [queryExamples, setQueryExamples] = useState('');
-  const [parameterizedQueries, setParameterizedQueries] = useState(true);
+  const [dbOperations, setDbOperations] = useState<string[]>(
+    saved?.database_operations?.allowed_operations ?? ['SELECT']
+  );
+  const [sensitiveData, setSensitiveData] = useState(
+    (saved?.database_operations?.sensitive_data ?? []).join(', ')
+  );
+  const [queryExamples, setQueryExamples] = useState(
+    (saved?.database_operations?.query_examples ?? []).join('\n')
+  );
+  const [parameterizedQueries, setParameterizedQueries] = useState(
+    saved?.database_operations?.parameterized_queries ?? true
+  );
 
   // API endpoints state
-  const [apiEndpoint, setApiEndpoint] = useState({ path: '', method: 'GET', auth: true, data: '' });
-
-  // File transfer state
-  const [fileTypes, setFileTypes] = useState<string[]>(['images']);
-  const [maxSize, setMaxSize] = useState(10);
-  const [antivirusScan, setAntivirusScan] = useState(true);
-  const [pathRestrictions, setPathRestrictions] = useState(true);
-
-  // Auth flow state
-  const [passwordMinLength, setPasswordMinLength] = useState(8);
-  const [mfaEnabled, setMfaEnabled] = useState(false);
-  const [sessionTimeout, setSessionTimeout] = useState('30min');
-
-  // Attack vectors state
-  const [attackVectors, setAttackVectors] = useState<{[key: string]: boolean}>({
-    sql_injection: false,
-    idor: false,
-    path_traversal: false,
-    xss: false,
-    privilege_escalation: false
+  const [apiEndpoint, setApiEndpoint] = useState({
+    path: savedEndpoint?.path ?? '',
+    method: savedEndpoint?.method ?? 'GET',
+    auth: savedEndpoint?.authorization_checks ?? true,
+    data: (savedEndpoint?.data_returned ?? []).join(', '),
   });
 
-  if (!isOpen) return null;
+  // File transfer state
+  const [fileTypes, setFileTypes] = useState<string[]>(
+    saved?.file_transfer_details?.file_types ?? ['images']
+  );
+  const [maxSize, setMaxSize] = useState(saved?.file_transfer_details?.max_size_mb ?? 10);
+  const [antivirusScan, setAntivirusScan] = useState(
+    saved?.file_transfer_details?.antivirus_scanning ?? true
+  );
+  const [pathRestrictions, setPathRestrictions] = useState(
+    saved?.file_transfer_details?.path_restrictions ?? true
+  );
+
+  // Auth flow state
+  const [passwordMinLength, setPasswordMinLength] = useState(
+    saved?.auth_flow_config?.password_policy.min_length ?? 8
+  );
+  const [mfaEnabled, setMfaEnabled] = useState(saved?.auth_flow_config?.multi_factor.enabled ?? false);
+  const [sessionTimeout, setSessionTimeout] = useState(
+    saved?.auth_flow_config?.session_management.session_timeout ?? '30min'
+  );
+
+  // Attack vectors state
+  const [attackVectors, setAttackVectors] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(
+      ATTACK_VECTOR_KEYS.map((key) => [key, saved?.properties?.attack_vectors?.[key]?.vulnerable ?? false])
+    )
+  );
 
   const handleSave = () => {
-    // Build configuration based on connection type
+    // Start from the shared settings only, so details for a connection type the
+    // user switched away from are not carried along.
     const finalConfig: EnhancedConnectionConfig = {
-      ...config,
+      connection_type: config.connection_type,
+      ...(config.protocol ? { protocol: config.protocol } : {}),
+      security_configuration: config.security_configuration,
       properties: {
-        attack_vectors: Object.entries(attackVectors).reduce((acc, [key, vulnerable]) => {
-          if (vulnerable) {
-            acc[key] = { vulnerable: true };
-          }
-          return acc;
-        }, {} as any)
-      }
+        attack_vectors: Object.fromEntries(
+          Object.entries(attackVectors)
+            .filter(([, vulnerable]) => vulnerable)
+            .map(([key]) => [key, { vulnerable: true }])
+        ),
+      },
     };
 
     // Add type-specific configurations
@@ -143,7 +331,7 @@ const EnhancedConnectionModal: React.FC<EnhancedConnectionModalProps> = ({
         allowed_operations: dbOperations,
         sensitive_data: sensitiveData.split(',').map(s => s.trim()).filter(Boolean),
         parameterized_queries: parameterizedQueries,
-        query_examples: queryExamples.split('\n').filter(Boolean)
+        query_examples: queryExamples.split('\n').map(q => q.trim()).filter(Boolean)
       };
     } else if (config.connection_type === 'api_call') {
       finalConfig.api_endpoints = {
@@ -183,592 +371,464 @@ const EnhancedConnectionModal: React.FC<EnhancedConnectionModalProps> = ({
     onClose();
   };
 
-  const tabs = [
-    { id: 'basic', name: 'Basic', icon: '⚙️' },
-    { id: 'security', name: 'Security', icon: '🔒' },
-    { id: 'specific', name: 'Type-Specific', icon: '🔧' },
-    { id: 'attacks', name: 'Attack Vectors', icon: '⚠️' }
-  ];
+  const security = config.security_configuration;
+  const setEncryption = (patch: Partial<EnhancedConnectionConfig['security_configuration']['encryption']>) =>
+    setConfig(prev => ({
+      ...prev,
+      security_configuration: {
+        ...prev.security_configuration,
+        encryption: { ...prev.security_configuration.encryption, ...patch },
+      },
+    }));
+  const setAuthRequired = (required: boolean) =>
+    setConfig(prev => ({
+      ...prev,
+      security_configuration: {
+        ...prev.security_configuration,
+        authentication: { ...prev.security_configuration.authentication, required },
+      },
+    }));
+
+  /** Choose a protocol; protocols that always encrypt switch the encryption toggle on (it stays editable). */
+  const chooseProtocol = (id: string) => {
+    const next = getProtocol(id);
+    setConfig(prev => {
+      const encryption = prev.security_configuration.encryption;
+      return {
+        ...prev,
+        protocol: next?.id,
+        security_configuration: next?.encrypted
+          ? {
+              ...prev.security_configuration,
+              encryption: {
+                enabled: true,
+                method: encryption.method && encryption.method !== 'none' ? encryption.method : 'TLS 1.3',
+              },
+            }
+          : prev.security_configuration,
+      };
+    });
+  };
+
+  const protocol = getProtocol(config.protocol);
+  const secureAlternative = protocol && !protocol.encrypted ? getProtocol(protocol.secureAlternative) : undefined;
+  const protocolGroups = groupProtocols(protocolQuery, protocol?.id);
+  const protocolMatchCount = protocolGroups.reduce((sum, [, items]) => sum + items.length, 0);
+
+  const typeInfo = CONNECTION_TYPES[config.connection_type] ?? CONNECTION_TYPES.database_query;
+  const vulnerableCount = Object.values(attackVectors).filter(Boolean).length;
+  const ids = {
+    type: `${fieldId}-type`,
+    protocolFilter: `${fieldId}-protocol-filter`,
+    protocol: `${fieldId}-protocol`,
+    protocolDetails: `${fieldId}-protocol-details`,
+    method: `${fieldId}-enc`,
+    tables: `${fieldId}-tables`,
+    queries: `${fieldId}-queries`,
+    path: `${fieldId}-path`,
+    httpMethod: `${fieldId}-http`,
+    data: `${fieldId}-data`,
+    size: `${fieldId}-size`,
+    pwLen: `${fieldId}-pwlen`,
+    session: `${fieldId}-session`,
+  };
 
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 rounded-xl shadow-2xl w-full max-w-4xl max-h-[85vh] overflow-hidden border border-gray-700/50">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-700/50 bg-gradient-to-r from-gray-800 to-gray-900">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-purple-600 rounded-lg flex items-center justify-center shadow-lg">
-              <span className="text-xl">🔒</span>
-            </div>
-            <div>
-              <h2 className="text-xl font-semibold text-white">Enhanced Connection Configuration</h2>
-              <p className="text-sm text-gray-400">Configure advanced security settings for this connection</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white hover:bg-gray-700 rounded-full p-2 transition-all duration-200"
-          >
-            <span className="text-2xl font-light">×</span>
-          </button>
-        </div>
-
-        {/* Tab Navigation */}
-        <div className="border-b border-gray-700/50 bg-gray-900/50">
-          <div className="flex overflow-x-auto">
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-3 px-6 py-4 text-sm font-medium border-b-2 transition-all duration-200 whitespace-nowrap ${
-                  activeTab === tab.id
-                    ? 'border-blue-500 text-blue-400 bg-blue-500/10'
-                    : 'border-transparent text-gray-400 hover:text-gray-200 hover:bg-gray-800/50'
-                }`}
-              >
-                <span className="text-lg">{tab.icon}</span>
-                {tab.name}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[55vh] bg-gray-900/30">
-          {/* Basic Tab */}
-          {activeTab === 'basic' && (
-            <div className="space-y-6">
-              <div>
-                <label className="block text-sm font-medium text-gray-200 mb-3">
-                  Connection Type
-                </label>
-                <select
-                  value={config.connection_type}
-                  onChange={(e) => setConfig(prev => ({ 
-                    ...prev, 
-                    connection_type: e.target.value as any 
-                  }))}
-                  className="w-full p-3 bg-gray-800 border border-gray-600 rounded-lg text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
-                >
-                  <option value="database_query">🗄️ Database Query</option>
-                  <option value="api_call">🌐 API Call</option>
-                  <option value="file_transfer">📁 File Transfer</option>
-                  <option value="authentication_flow">🔐 Authentication Flow</option>
-                </select>
-              </div>
-              
-              <div className="p-4 bg-gradient-to-r from-blue-500/10 to-purple-500/10 rounded-lg border border-blue-500/20">
-                <h4 className="font-medium text-blue-300 mb-2 flex items-center gap-2">
-                  <span>💡</span>
-                  Connection Type Details:
-                </h4>
-                {config.connection_type === 'database_query' && (
-                  <p className="text-blue-200 text-sm">Configure database operations, query security, and sensitive data handling.</p>
-                )}
-                {config.connection_type === 'api_call' && (
-                  <p className="text-blue-200 text-sm">Configure API endpoints, authorization requirements, and data exposure settings.</p>
-                )}
-                {config.connection_type === 'file_transfer' && (
-                  <p className="text-blue-200 text-sm">Configure file upload/download security, type restrictions, and scanning policies.</p>
-                )}
-                {config.connection_type === 'authentication_flow' && (
-                  <p className="text-blue-200 text-sm">Configure password policies, multi-factor authentication, and session management.</p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Security Tab */}
-          {activeTab === 'security' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Encryption Settings */}
-                <div className="p-4 bg-gray-800/50 border border-gray-700 rounded-lg">
-                  <h3 className="font-semibold mb-3 flex items-center gap-2 text-gray-200">
-                    <span className="text-lg">🔒</span>
-                    Encryption
-                  </h3>
-                  <div className="space-y-3">
-                    <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={config.security_configuration.encryption.enabled}
-                        onChange={(e) => setConfig(prev => ({
-                          ...prev,
-                          security_configuration: {
-                            ...prev.security_configuration,
-                            encryption: {
-                              ...prev.security_configuration.encryption,
-                              enabled: e.target.checked
-                            }
-                          }
-                        }))}
-                        className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                      />
-                      Enable Encryption
-                    </label>
-                    
-                    {config.security_configuration.encryption.enabled && (
-                      <div>
-                        <label className="block text-sm font-medium mb-2 text-gray-300">Encryption Method:</label>
-                        <select
-                          value={config.security_configuration.encryption.method}
-                          onChange={(e) => setConfig(prev => ({
-                            ...prev,
-                            security_configuration: {
-                              ...prev.security_configuration,
-                              encryption: {
-                                ...prev.security_configuration.encryption,
-                                method: e.target.value
-                              }
-                            }
-                          }))}
-                          className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        >
-                          <option value="TLS 1.3">TLS 1.3 (Recommended)</option>
-                          <option value="TLS 1.2">TLS 1.2</option>
-                          <option value="AES-256">AES-256</option>
-                          <option value="none">None (Insecure)</option>
-                        </select>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Authentication Settings */}
-                <div className="p-4 bg-gray-800/50 border border-gray-700 rounded-lg">
-                  <h3 className="font-semibold mb-3 flex items-center gap-2 text-gray-200">
-                    <span className="text-lg">🔐</span>
-                    Authentication
-                  </h3>
-                  <div className="space-y-3">
-                    <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={config.security_configuration.authentication.required}
-                        onChange={(e) => setConfig(prev => ({
-                          ...prev,
-                          security_configuration: {
-                            ...prev.security_configuration,
-                            authentication: {
-                              ...prev.security_configuration.authentication,
-                              required: e.target.checked
-                            }
-                          }
-                        }))}
-                        className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                      />
-                      Require Authentication
-                    </label>
-                    
-                    <div className="text-sm text-gray-400">
-                      <p className="mb-2">Available Methods:</p>
-                      <ul className="list-disc list-inside space-y-1">
-                        <li>Username/Password</li>
-                        <li>API Key</li>
-                        <li>OAuth2</li>
-                        <li>JWT Token</li>
-                        <li>Certificate-based</li>
-                      </ul>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Type-Specific Tab */}
-          {activeTab === 'specific' && (
-            <div className="space-y-6">
-              {config.connection_type === 'database_query' && (
-                <div className="p-6 bg-gray-800/50 border border-gray-700 rounded-lg">
-                  <h3 className="font-semibold mb-4 flex items-center gap-2 text-gray-200">
-                    <span className="text-lg">🗄️</span>
-                    Database Configuration
-                  </h3>
-                  
-                  <div className="space-y-6">
-                    <div>
-                      <label className="block text-sm font-medium mb-3 text-gray-200">Allowed Operations:</label>
-                      <div className="grid grid-cols-4 gap-3">
-                        {['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'ALTER', 'GRANT'].map(op => (
-                          <label key={op} className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={dbOperations.includes(op)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setDbOperations(prev => [...prev, op]);
-                                } else {
-                                  setDbOperations(prev => prev.filter(o => o !== op));
-                                }
-                              }}
-                              className="w-3 h-3 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-1"
-                            />
-                            <span className={op === 'DELETE' || op === 'DROP' || op === 'ALTER' || op === 'GRANT' ? 'text-red-400 font-medium' : 'text-gray-300'}>
-                              {op}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium mb-2 text-gray-200">Sensitive Data Tables:</label>
-                      <input
-                        type="text"
-                        value={sensitiveData}
-                        onChange={(e) => setSensitiveData(e.target.value)}
-                        placeholder="users, payments, personal_info, credit_cards"
-                        className="w-full p-3 bg-gray-700 border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      />
-                      <p className="text-xs text-gray-400 mt-1">Comma-separated list of table names containing sensitive data</p>
-                    </div>
-
-                    <div>
-                      <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={parameterizedQueries}
-                          onChange={(e) => setParameterizedQueries(e.target.checked)}
-                          className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                        />
-                        Use Parameterized Queries (Recommended)
-                      </label>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium mb-2 text-gray-200">Example Queries:</label>
-                      <textarea
-                        value={queryExamples}
-                        onChange={(e) => setQueryExamples(e.target.value)}
-                        placeholder="SELECT * FROM users WHERE id = ?&#10;INSERT INTO logs (user_id, action) VALUES (?, ?)"
-                        className="w-full p-3 bg-gray-700 border border-gray-600 rounded-lg h-24 font-mono text-sm text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      />
-                      <p className="text-xs text-gray-400 mt-1">One query per line. Use ? for parameters.</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {config.connection_type === 'api_call' && (
-                <div className="p-6 bg-gray-800/50 border border-gray-700 rounded-lg">
-                  <h3 className="font-semibold mb-4 flex items-center gap-2 text-gray-200">
-                    <span className="text-lg">🌐</span>
-                    API Configuration
-                  </h3>
-                  
-                  <div className="space-y-6">
-                    <div className="grid grid-cols-4 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium mb-2 text-gray-300">Endpoint:</label>
-                        <input
-                          type="text"
-                          value={apiEndpoint.path}
-                          onChange={(e) => setApiEndpoint(prev => ({ ...prev, path: e.target.value }))}
-                          placeholder="/api/users/{id}"
-                          className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm font-mono text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium mb-2 text-gray-300">Method:</label>
-                        <select
-                          value={apiEndpoint.method}
-                          onChange={(e) => setApiEndpoint(prev => ({ ...prev, method: e.target.value }))}
-                          className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        >
-                          <option value="GET">GET</option>
-                          <option value="POST">POST</option>
-                          <option value="PUT">PUT</option>
-                          <option value="DELETE">DELETE</option>
-                          <option value="PATCH">PATCH</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium mb-2 text-gray-300">Auth Required:</label>
-                        <div className="pt-2">
-                          <input
-                            type="checkbox"
-                            checked={apiEndpoint.auth}
-                            onChange={(e) => setApiEndpoint(prev => ({ ...prev, auth: e.target.checked }))}
-                            className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium mb-2 text-gray-300">Data Exposed:</label>
-                        <input
-                          type="text"
-                          value={apiEndpoint.data}
-                          onChange={(e) => setApiEndpoint(prev => ({ ...prev, data: e.target.value }))}
-                          placeholder="email, phone, ssn"
-                          className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        />
-                      </div>
-                    </div>
-                    <p className="text-xs text-gray-400">Specify sensitive data fields that this endpoint returns (comma-separated)</p>
-                  </div>
-                </div>
-              )}
-
-              {config.connection_type === 'file_transfer' && (
-                <div className="p-6 bg-gray-800/50 border border-gray-700 rounded-lg">
-                  <h3 className="font-semibold mb-4 flex items-center gap-2 text-gray-200">
-                    <span className="text-lg">📁</span>
-                    File Transfer Configuration
-                  </h3>
-                  
-                  <div className="space-y-6">
-                    <div>
-                      <label className="block text-sm font-medium mb-3 text-gray-200">Allowed File Types:</label>
-                      <div className="grid grid-cols-3 gap-3">
-                        {['images', 'documents', 'executables', 'scripts', 'archives'].map(type => (
-                          <label key={type} className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={fileTypes.includes(type)}
-                              onChange={(e) => {
-                                if (e.target.checked) {
-                                  setFileTypes(prev => [...prev, type]);
-                                } else {
-                                  setFileTypes(prev => prev.filter(t => t !== type));
-                                }
-                              }}
-                              className="w-3 h-3 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-1"
-                            />
-                            <span className={type === 'executables' || type === 'scripts' ? 'text-red-400 font-medium' : 'text-gray-300'}>
-                              {type}
-                            </span>
-                          </label>
-                        ))}
-                      </div>
-                      <p className="text-xs text-red-400 mt-2 flex items-center gap-1">
-                        <span>⚠️</span>
-                        Executables and scripts are high-risk file types
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium mb-2 text-gray-200">Max File Size (MB):</label>
-                      <input
-                        type="number"
-                        value={maxSize}
-                        onChange={(e) => setMaxSize(parseInt(e.target.value) || 10)}
-                        min="1"
-                        max="1000"
-                        className="w-32 p-2 bg-gray-700 border border-gray-600 rounded text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      />
-                    </div>
-
-                    <div className="space-y-3">
-                      <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={antivirusScan}
-                          onChange={(e) => setAntivirusScan(e.target.checked)}
-                          className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                        />
-                        Enable Antivirus Scanning (Recommended)
-                      </label>
-
-                      <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={pathRestrictions}
-                          onChange={(e) => setPathRestrictions(e.target.checked)}
-                          className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                        />
-                        Enable Path Restrictions (Recommended)
-                      </label>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {config.connection_type === 'authentication_flow' && (
-                <div className="p-6 bg-gray-800/50 border border-gray-700 rounded-lg">
-                  <h3 className="font-semibold mb-4 flex items-center gap-2 text-gray-200">
-                    <span className="text-lg">🔐</span>
-                    Authentication Flow Configuration
-                  </h3>
-                  
-                  <div className="space-y-6">
-                    <div className="grid grid-cols-2 gap-6">
-                      <div>
-                        <label className="block text-sm font-medium mb-2 text-gray-200">Password Min Length:</label>
-                        <input
-                          type="number"
-                          value={passwordMinLength}
-                          onChange={(e) => setPasswordMinLength(parseInt(e.target.value) || 8)}
-                          min="4"
-                          max="128"
-                          className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        />
-                        <p className="text-xs text-gray-400 mt-1">Recommended: 12+ characters</p>
-                      </div>
-                      <div>
-                        <label className="block text-sm font-medium mb-2 text-gray-200">Session Timeout:</label>
-                        <select
-                          value={sessionTimeout}
-                          onChange={(e) => setSessionTimeout(e.target.value)}
-                          className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        >
-                          <option value="15min">15 minutes</option>
-                          <option value="30min">30 minutes</option>
-                          <option value="1hour">1 hour</option>
-                          <option value="4hours">4 hours</option>
-                          <option value="none">No timeout (Insecure)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="flex items-center gap-2 text-gray-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={mfaEnabled}
-                          onChange={(e) => setMfaEnabled(e.target.checked)}
-                          className="w-4 h-4 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500 focus:ring-2"
-                        />
-                        Enable Multi-Factor Authentication (Recommended)
-                      </label>
-                      {mfaEnabled && (
-                        <p className="text-xs text-green-400 mt-2 flex items-center gap-1">
-                          <span>✓</span>
-                          MFA significantly reduces account compromise risk
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Attack Vectors Tab */}
-          {activeTab === 'attacks' && (
-            <div className="p-6 bg-gray-800/50 border border-gray-700 rounded-lg">
-              <h3 className="font-semibold mb-4 flex items-center gap-2 text-gray-200">
-                <span className="text-lg">⚠️</span>
-                Vulnerability Assessment
-              </h3>
-              <p className="text-sm text-gray-400 mb-6">
-                Mark any vulnerabilities that this connection is susceptible to. This helps the analysis engine provide more accurate security assessments.
-              </p>
-
-              <div className="space-y-4">
-                {/* SQL Injection */}
-                <div className="flex items-center justify-between p-4 bg-gray-800 border border-gray-700 rounded-lg hover:bg-gray-700/50 transition-colors">
-                  <div>
-                    <div className="font-medium text-white">SQL Injection</div>
-                    <div className="text-sm text-gray-400">Malicious SQL code execution through user input</div>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={attackVectors.sql_injection}
-                      onChange={(e) => setAttackVectors(prev => ({ ...prev, sql_injection: e.target.checked }))}
-                      className="w-4 h-4 text-red-500 bg-gray-700 border-gray-600 rounded focus:ring-red-500 focus:ring-2"
-                    />
-                    <span className="text-sm text-gray-300">Vulnerable</span>
-                  </label>
-                </div>
-
-                {/* IDOR */}
-                <div className="flex items-center justify-between p-4 bg-gray-800 border border-gray-700 rounded-lg hover:bg-gray-700/50 transition-colors">
-                  <div>
-                    <div className="font-medium text-white">IDOR (Insecure Direct Object Reference)</div>
-                    <div className="text-sm text-gray-400">Unauthorized access to objects by manipulating parameters</div>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={attackVectors.idor}
-                      onChange={(e) => setAttackVectors(prev => ({ ...prev, idor: e.target.checked }))}
-                      className="w-4 h-4 text-red-500 bg-gray-700 border-gray-600 rounded focus:ring-red-500 focus:ring-2"
-                    />
-                    <span className="text-sm text-gray-300">Vulnerable</span>
-                  </label>
-                </div>
-
-                {/* Path Traversal */}
-                <div className="flex items-center justify-between p-4 bg-gray-800 border border-gray-700 rounded-lg hover:bg-gray-700/50 transition-colors">
-                  <div>
-                    <div className="font-medium text-white">Path Traversal</div>
-                    <div className="text-sm text-gray-400">Access to restricted file system paths using directory traversal</div>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={attackVectors.path_traversal}
-                      onChange={(e) => setAttackVectors(prev => ({ ...prev, path_traversal: e.target.checked }))}
-                      className="w-4 h-4 text-red-500 bg-gray-700 border-gray-600 rounded focus:ring-red-500 focus:ring-2"
-                    />
-                    <span className="text-sm text-gray-300">Vulnerable</span>
-                  </label>
-                </div>
-
-                {/* XSS */}
-                <div className="flex items-center justify-between p-4 bg-gray-800 border border-gray-700 rounded-lg hover:bg-gray-700/50 transition-colors">
-                  <div>
-                    <div className="font-medium text-white">Cross-Site Scripting (XSS)</div>
-                    <div className="text-sm text-gray-400">Malicious script injection in web applications</div>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={attackVectors.xss}
-                      onChange={(e) => setAttackVectors(prev => ({ ...prev, xss: e.target.checked }))}
-                      className="w-4 h-4 text-red-500 bg-gray-700 border-gray-600 rounded focus:ring-red-500 focus:ring-2"
-                    />
-                    <span className="text-sm text-gray-300">Vulnerable</span>
-                  </label>
-                </div>
-
-                {/* Privilege Escalation */}
-                <div className="flex items-center justify-between p-4 bg-gray-800 border border-gray-700 rounded-lg hover:bg-gray-700/50 transition-colors">
-                  <div>
-                    <div className="font-medium text-white">Privilege Escalation</div>
-                    <div className="text-sm text-gray-400">Unauthorized elevation of user permissions</div>
-                  </div>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={attackVectors.privilege_escalation}
-                      onChange={(e) => setAttackVectors(prev => ({ ...prev, privilege_escalation: e.target.checked }))}
-                      className="w-4 h-4 text-red-500 bg-gray-700 border-gray-600 rounded focus:ring-red-500 focus:ring-2"
-                    />
-                    <span className="text-sm text-gray-300">Vulnerable</span>
-                  </label>
-                </div>
-              </div>
-
-              <div className="mt-6 p-4 bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border border-yellow-500/20 rounded-lg">
-                <p className="text-sm text-yellow-200 flex items-center gap-2">
-                  <span className="text-lg">💡</span>
-                  <strong>Tip:</strong> Marking vulnerabilities helps the rule engine generate more accurate security assessments and recommendations for this connection.
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="flex justify-end gap-3 p-6 border-t border-gray-700 bg-gray-900/50">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-gray-300 bg-gray-700 border border-gray-600 rounded-md hover:bg-gray-600 hover:text-white transition-all duration-200"
-          >
+    <Modal
+      onClose={onClose}
+      ariaLabel="Connection configuration"
+      icon={Waypoints}
+      tone="accent"
+      size="md"
+      title="Connection Configuration"
+      description="Security settings the analysis uses for this connection"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            onClick={handleSave}
-            className="px-6 py-2 text-white bg-gradient-to-r from-blue-500 to-blue-600 rounded-md hover:from-blue-600 hover:to-blue-700 transition-all duration-200 font-medium shadow-lg shadow-blue-500/25"
-          >
+          </Button>
+          <Button variant="primary" onClick={handleSave}>
             Save Configuration
-          </button>
-        </div>
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-7">
+        {/* Type */}
+        <Section icon={typeInfo.icon} title="Connection type" description={typeInfo.hint}>
+          <select
+            id={ids.type}
+            aria-label="Connection type"
+            value={config.connection_type}
+            onChange={(e) => setConfig(prev => ({
+              ...prev,
+              connection_type: e.target.value as EnhancedConnectionType
+            }))}
+            className={INPUT}
+          >
+            <option value="database_query">Database query</option>
+            <option value="api_call">API call</option>
+            <option value="file_transfer">File transfer</option>
+            <option value="authentication_flow">Authentication flow</option>
+          </select>
+        </Section>
+
+        {/* Protocol */}
+        <Section
+          icon={Network}
+          title="Protocol"
+          description="What actually travels on this connection, from the web to industrial control systems."
+        >
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+              <input
+                id={ids.protocolFilter}
+                type="search"
+                aria-label="Filter protocols"
+                aria-controls={ids.protocol}
+                value={protocolQuery}
+                onChange={(e) => setProtocolQuery(e.target.value)}
+                placeholder={`Filter ${PROTOCOLS.length} protocols by name, group or port`}
+                className={cn(INPUT, 'pl-9')}
+              />
+            </div>
+            <select
+              id={ids.protocol}
+              aria-label="Protocol"
+              aria-describedby={protocol ? ids.protocolDetails : undefined}
+              value={protocol?.id ?? ''}
+              onChange={(e) => chooseProtocol(e.target.value)}
+              className={INPUT}
+            >
+              <option value="">
+                {protocolQuery && protocolMatchCount === 0 ? 'No protocols match the filter' : 'Not specified'}
+              </option>
+              {protocolGroups.map(([group, items]) => (
+                <optgroup key={group} label={group}>
+                  {items.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                      {p.defaultPort ? ` (${p.defaultPort})` : ''}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            {protocolQuery && (
+              <p className="text-xs text-zinc-500" aria-live="polite">
+                <span className="tabular-nums">{protocolMatchCount}</span>{' '}
+                {protocolMatchCount === 1 ? 'protocol matches' : 'protocols match'} the filter.
+              </p>
+            )}
+          </div>
+
+          {protocol && (
+            <div id={ids.protocolDetails} className="mt-3 space-y-3 rounded-xl border border-line bg-surface-2 p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13px] font-medium text-zinc-100">{protocol.label}</span>
+                <Badge tone={protocol.encrypted ? 'success' : 'warning'}>
+                  {protocol.encrypted ? 'Encrypted' : 'Plaintext'}
+                </Badge>
+              </div>
+              <dl className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+                {[
+                  ['Layer', protocol.layer],
+                  ['Transport', protocol.transport],
+                  ['Default port', protocol.defaultPort],
+                  ['Group', protocol.group],
+                ]
+                  .filter((entry): entry is [string, string] => Boolean(entry[1]))
+                  .map(([term, value]) => (
+                    <div key={term} className="flex gap-1.5">
+                      <dt className="text-zinc-500">{term}</dt>
+                      <dd className="font-mono text-zinc-300">{value}</dd>
+                    </div>
+                  ))}
+              </dl>
+              <p className="text-[13px] leading-relaxed text-zinc-400">{protocol.description}</p>
+              {secureAlternative && (
+                <div className="flex flex-col gap-3 rounded-lg border border-amber-400/25 bg-amber-500/[0.07] px-3.5 py-3 text-[13px] text-amber-200 sm:flex-row sm:items-center">
+                  <AlertTriangle className="hidden h-4 w-4 shrink-0 sm:block" />
+                  <p className="min-w-0 flex-1">
+                    This protocol sends traffic unencrypted. Switch to its encrypted equivalent.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="max-w-full"
+                    title={`Use ${secureAlternative.label}`}
+                    onClick={() => chooseProtocol(secureAlternative.id)}
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span className="truncate">Use {secureAlternative.label}</span>
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </Section>
+
+        {/* Security */}
+        <Section icon={Lock} title="Transport and access" description="Applies to every connection type.">
+          <Card className="divide-y divide-line">
+            <ToggleRow
+              label="Encrypt traffic"
+              description={
+                protocol?.encrypted
+                  ? `${protocol.label} always encrypts, so this is on by default.`
+                  : 'Protect data in transit on this connection.'
+              }
+              checked={security.encryption.enabled}
+              onChange={(enabled) => setEncryption({ enabled })}
+            />
+            {security.encryption.enabled && (
+              <div className="py-3">
+                <Field label="Encryption method" htmlFor={ids.method}>
+                  <select
+                    id={ids.method}
+                    value={security.encryption.method}
+                    onChange={(e) => setEncryption({ method: e.target.value })}
+                    className={INPUT}
+                  >
+                    <option value="TLS 1.3">TLS 1.3 (recommended)</option>
+                    <option value="TLS 1.2">TLS 1.2</option>
+                    <option value="AES-256">AES-256</option>
+                    <option value="none">None (insecure)</option>
+                  </select>
+                </Field>
+              </div>
+            )}
+            <ToggleRow
+              label="Require authentication"
+              description="Callers must authenticate before using this connection."
+              checked={security.authentication.required}
+              onChange={setAuthRequired}
+            />
+          </Card>
+        </Section>
+
+        {/* Type-specific */}
+        <Section icon={typeInfo.icon} title={typeInfo.section}>
+          {config.connection_type === 'database_query' && (
+            <div className="space-y-4">
+              <Field
+                label="Allowed operations"
+                hint={<>Operations shown in red when selected widen what a compromised caller can do.</>}
+              >
+                <ChipGroup
+                  label="Allowed operations"
+                  options={DB_OPERATIONS}
+                  selected={dbOperations}
+                  risky={RISKY_DB_OPERATIONS}
+                  mono
+                  onToggle={(op, on) =>
+                    setDbOperations(prev => (on ? [...prev, op] : prev.filter(o => o !== op)))
+                  }
+                />
+              </Field>
+              <Field label="Sensitive tables" htmlFor={ids.tables} hint="Comma-separated table names that hold sensitive data.">
+                <input
+                  id={ids.tables}
+                  type="text"
+                  value={sensitiveData}
+                  onChange={(e) => setSensitiveData(e.target.value)}
+                  placeholder="users, payments, personal_info"
+                  className={INPUT}
+                />
+              </Field>
+              <Card>
+                <ToggleRow
+                  label="Parameterised queries"
+                  description="Recommended. Keeps user input out of the SQL text."
+                  checked={parameterizedQueries}
+                  onChange={setParameterizedQueries}
+                />
+              </Card>
+              <Field label="Example queries" htmlFor={ids.queries} hint="One query per line. Use ? for parameters.">
+                <textarea
+                  id={ids.queries}
+                  value={queryExamples}
+                  onChange={(e) => setQueryExamples(e.target.value)}
+                  rows={3}
+                  placeholder={'SELECT * FROM users WHERE id = ?\nINSERT INTO logs (user_id, action) VALUES (?, ?)'}
+                  className={cn(INPUT, 'h-auto resize-y py-2 font-mono text-[13px]')}
+                />
+              </Field>
+            </div>
+          )}
+
+          {config.connection_type === 'api_call' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_8rem]">
+                <Field label="Endpoint path" htmlFor={ids.path}>
+                  <input
+                    id={ids.path}
+                    type="text"
+                    value={apiEndpoint.path}
+                    onChange={(e) => setApiEndpoint(prev => ({ ...prev, path: e.target.value }))}
+                    placeholder="/api/users/{id}"
+                    className={cn(INPUT, 'font-mono text-[13px]')}
+                  />
+                </Field>
+                <Field label="Method" htmlFor={ids.httpMethod}>
+                  <select
+                    id={ids.httpMethod}
+                    value={apiEndpoint.method}
+                    onChange={(e) => setApiEndpoint(prev => ({ ...prev, method: e.target.value }))}
+                    className={INPUT}
+                  >
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="DELETE">DELETE</option>
+                    <option value="PATCH">PATCH</option>
+                  </select>
+                </Field>
+              </div>
+              <Field label="Data returned" htmlFor={ids.data} hint="Comma-separated sensitive fields this endpoint returns.">
+                <input
+                  id={ids.data}
+                  type="text"
+                  value={apiEndpoint.data}
+                  onChange={(e) => setApiEndpoint(prev => ({ ...prev, data: e.target.value }))}
+                  placeholder="email, phone, ssn"
+                  className={INPUT}
+                />
+              </Field>
+              <Card>
+                <ToggleRow
+                  label="Authorisation checks"
+                  description="The endpoint verifies the caller may access the requested object."
+                  checked={apiEndpoint.auth}
+                  onChange={(auth) => setApiEndpoint(prev => ({ ...prev, auth }))}
+                />
+              </Card>
+            </div>
+          )}
+
+          {config.connection_type === 'file_transfer' && (
+            <div className="space-y-4">
+              <Field
+                label="Allowed file types"
+                hint={
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                    Executables and scripts are high-risk file types.
+                  </span>
+                }
+              >
+                <ChipGroup
+                  label="Allowed file types"
+                  options={FILE_TYPES}
+                  selected={fileTypes}
+                  risky={RISKY_FILE_TYPES}
+                  onToggle={(type, on) =>
+                    setFileTypes(prev => (on ? [...prev, type] : prev.filter(t => t !== type)))
+                  }
+                />
+              </Field>
+              <Field label="Max file size (MB)" htmlFor={ids.size}>
+                <input
+                  id={ids.size}
+                  type="number"
+                  value={maxSize}
+                  onChange={(e) => setMaxSize(parseInt(e.target.value) || 10)}
+                  min="1"
+                  max="1000"
+                  className={cn(INPUT, 'w-32 tabular-nums')}
+                />
+              </Field>
+              <Card className="divide-y divide-line">
+                <ToggleRow
+                  label="Antivirus scanning"
+                  description="Recommended. Scan uploaded files before storing them."
+                  checked={antivirusScan}
+                  onChange={setAntivirusScan}
+                />
+                <ToggleRow
+                  label="Path restrictions"
+                  description="Recommended. Keep transfers inside an allowed directory."
+                  checked={pathRestrictions}
+                  onChange={setPathRestrictions}
+                />
+              </Card>
+            </div>
+          )}
+
+          {config.connection_type === 'authentication_flow' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Minimum password length" htmlFor={ids.pwLen} hint="Recommended: 12 or more characters.">
+                  <input
+                    id={ids.pwLen}
+                    type="number"
+                    value={passwordMinLength}
+                    onChange={(e) => setPasswordMinLength(parseInt(e.target.value) || 8)}
+                    min="4"
+                    max="128"
+                    className={cn(INPUT, 'tabular-nums')}
+                  />
+                </Field>
+                <Field label="Session timeout" htmlFor={ids.session}>
+                  <select
+                    id={ids.session}
+                    value={sessionTimeout}
+                    onChange={(e) => setSessionTimeout(e.target.value)}
+                    className={INPUT}
+                  >
+                    <option value="15min">15 minutes</option>
+                    <option value="30min">30 minutes</option>
+                    <option value="1hour">1 hour</option>
+                    <option value="4hours">4 hours</option>
+                    <option value="none">No timeout (insecure)</option>
+                  </select>
+                </Field>
+              </div>
+              <Card>
+                <ToggleRow
+                  label="Multi-factor authentication"
+                  description={
+                    mfaEnabled
+                      ? 'Enabled. MFA greatly reduces the risk of account takeover.'
+                      : 'Recommended. Require a second factor at sign-in.'
+                  }
+                  checked={mfaEnabled}
+                  onChange={setMfaEnabled}
+                />
+              </Card>
+            </div>
+          )}
+        </Section>
+
+        {/* Known weaknesses */}
+        <Section
+          icon={vulnerableCount > 0 ? ShieldAlert : ShieldCheck}
+          title="Known weaknesses"
+          description="Mark what this connection is vulnerable to so the analysis can account for it."
+          extra={
+            vulnerableCount > 0 ? (
+              <Badge tone="danger" className="tabular-nums">
+                {vulnerableCount} marked
+              </Badge>
+            ) : undefined
+          }
+        >
+          <Card className="divide-y divide-line">
+            {ATTACK_VECTORS.map(({ key, name, description }) => (
+              <ToggleRow
+                key={key}
+                danger
+                label={name}
+                description={description}
+                checked={Boolean(attackVectors[key])}
+                onChange={(on) => setAttackVectors(prev => ({ ...prev, [key]: on }))}
+              />
+            ))}
+          </Card>
+        </Section>
       </div>
-    </div>
+    </Modal>
   );
 };
 

@@ -3,8 +3,9 @@
  * Includes node and edge creation, validation, and management
  */
 
+import { typeLabel } from './componentVisuals';
 import { Node, Edge } from 'reactflow';
-import { CustomNode, CustomEdge, CustomNodeData, CustomEdgeData, ComponentConfiguration } from '../types';
+import { CustomNodeData, CustomEdgeData, ComponentConfiguration } from '../types';
 
 /**
  * Generate a unique ID for nodes/edges
@@ -31,7 +32,7 @@ export const createNodeFromComponent = (
       id,
       type: componentConfig.component_type,
       component_type: componentConfig.component_type,
-      name: name || `${componentConfig.component_type}_${id.slice(-4)}`,
+      name: name || typeLabel(componentConfig.component_type),
       icon: componentConfig.icon,
       description: componentConfig.description,
       category: componentConfig.category,
@@ -81,7 +82,7 @@ export const validateNodePosition = (
  * Get default node style based on category
  */
 export const getNodeStyle = (category: string) => {
-  const categoryStyles: Record<string, any> = {
+  const categoryStyles: Record<string, { backgroundColor: string; borderColor: string; color: string }> = {
     security: {
       backgroundColor: '#fee2e2',
       borderColor: '#ef4444',
@@ -102,7 +103,7 @@ export const getNodeStyle = (category: string) => {
       borderColor: '#f59e0b',
       color: '#78350f'
     },
-    endpoints: {
+    endpoint: {
       backgroundColor: '#e0e7ff',
       borderColor: '#6366f1',
       color: '#3730a3'
@@ -133,7 +134,7 @@ export const calculateOptimalPosition = (
   const nodeHeight = 100;
   const padding = 20;
   
-  let position = { ...basePosition };
+  const position = { ...basePosition };
   let attempts = 0;
   const maxAttempts = 50;
   

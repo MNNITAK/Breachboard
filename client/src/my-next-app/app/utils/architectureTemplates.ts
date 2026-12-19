@@ -23,7 +23,7 @@ export interface TemplateNode {
   component_type: string;
   tier: string;
   position: { x: number; y: number };
-  properties: Record<string, any>;
+  properties: Record<string, unknown>;
 }
 
 export interface TemplateConnection {

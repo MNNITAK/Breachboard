@@ -1,0 +1,12 @@
+# Keeps MySQL near 150 MB so the lab fits on a 1 GB VM (for example GCP e2-micro).
+# Copied into the image by the Dockerfile. Memory tuning only: it changes no security setting.
+[mysqld]
+performance_schema = OFF
+innodb_buffer_pool_size = 32M
+innodb_log_buffer_size = 4M
+key_buffer_size = 4M
+tmp_table_size = 8M
+max_heap_table_size = 8M
+table_open_cache = 200
+thread_cache_size = 4
+max_connections = 50

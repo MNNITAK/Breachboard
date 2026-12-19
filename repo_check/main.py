@@ -1452,7 +1452,7 @@ class DeterministicSecurityScanner:
         create_response = self.github_request("POST", "/user/repos", {
             "name": new_repo_name,
             "description": f"🛡️ Security Fixed - {scan_results['total_issues']} issues resolved",
-            "private": False,
+            "private": True,  # never publish a copy of someone's code by default
             "auto_init": True
         })
         
@@ -1465,7 +1465,7 @@ class DeterministicSecurityScanner:
                     create_response = self.github_request("POST", "/user/repos", {
                         "name": new_repo_name,
                         "description": f"🛡️ Security Fixed - {scan_results['total_issues']} issues resolved",
-                        "private": False,
+                        "private": True,  # never publish a copy of someone's code by default
                         "auto_init": True
                     })
                 else:

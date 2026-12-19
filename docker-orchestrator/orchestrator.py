@@ -2,6 +2,18 @@
 """
 🚀 Virtual Cybersecurity Sandbox - Docker Orchestrator
 Main orchestration logic for managing virtual environments and attacks
+
+EXPERIMENTAL. Not called by the InsightX web app or its backends.
+
+- Container and network creation is real (Docker SDK) and the images are
+  intentionally vulnerable. Run it only on an isolated local Docker network,
+  never on a shared or internet-facing host.
+- Attack execution is REAL: execute_attack() runs docker-components/attacker
+  (image insightx/attacker) attached only to the environment's own network. It
+  contacts only that environment's containers and is read-only (see
+  lab_attacks.py). The older attack-scripts/ are not used.
+- LAB_INTERNAL_NETWORK=true (the default) makes each environment's network
+  internal: the vulnerable containers have no route to the internet.
 """
 
 import docker
@@ -12,11 +24,34 @@ from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
 from pathlib import Path
 import asyncio
+import os
 import yaml
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+# Published lab ports listen only on this host address. The images are vulnerable on
+# purpose, so the default keeps them off every network interface except loopback.
+# Reach them through an SSH tunnel. Set LAB_BIND_HOST=0.0.0.0 only on an isolated machine.
+LAB_BIND_HOST = os.environ.get("LAB_BIND_HOST", "127.0.0.1")
+# LAB_PUBLISH_PORTS=false publishes no host ports at all: containers are reachable only
+# on their own Docker network. The control API (lab_api.py) runs this way, because the
+# host's ports 80/443 belong to its HTTPS front end.
+LAB_INTERNAL_NETWORK = os.environ.get("LAB_INTERNAL_NETWORK", "true").strip().lower() not in ("0", "false", "no")
+ATTACKER_IMAGE = os.environ.get("LAB_ATTACKER_IMAGE", "insightx/attacker")
+ATTACK_TIMEOUT_SECONDS = int(os.environ.get("LAB_ATTACK_TIMEOUT_SECONDS", "150"))
+LAB_PUBLISH_PORTS = os.environ.get("LAB_PUBLISH_PORTS", "true").strip().lower() not in ("0", "false", "no")
+
+
+def _memory_limits() -> Dict[str, str]:
+    """Per-component memory caps, e.g. LAB_MEMORY_LIMITS="database_server=320m,web_server=64m"."""
+    limits: Dict[str, str] = {}
+    for item in os.environ.get("LAB_MEMORY_LIMITS", "").split(","):
+        if "=" in item:
+            name, value = item.split("=", 1)
+            limits[name.strip()] = value.strip()
+    return limits
 
 @dataclass
 class ComponentConfig:
@@ -47,7 +82,7 @@ class VirtualEnvironmentOrchestrator:
     Responsibilities:
     - Create and manage Docker containers for each component
     - Set up network topologies
-    - Execute attacks on live infrastructure
+    - Report attacks against the environment (mocked: see _load_attack_script)
     - Monitor and report results
     """
     
@@ -285,9 +320,12 @@ class VirtualEnvironmentOrchestrator:
             network = self.client.networks.create(
                 name=network_name,
                 driver="bridge",
+                # Internal: no gateway to the outside, so a compromised container cannot
+                # reach the internet or the VM's other services.
+                internal=LAB_INTERNAL_NETWORK,
                 options={
                     "com.docker.network.bridge.enable_icc": "true",
-                    "com.docker.network.bridge.enable_ip_masquerade": "true"
+                    "com.docker.network.bridge.enable_ip_masquerade": "false" if LAB_INTERNAL_NETWORK else "true"
                 },
                 labels={
                     "insightx.environment": "virtual_sandbox",
@@ -335,7 +373,10 @@ class VirtualEnvironmentOrchestrator:
                 'image': template.image,
                 'name': container_name,
                 'network': network_name,
-                'ports': template.ports,
+                'ports': (
+                    {port: (LAB_BIND_HOST, host_port) for port, host_port in template.ports.items()}
+                    if LAB_PUBLISH_PORTS else {}
+                ),
                 'environment': {
                     **template.environment,
                     'COMPONENT_ID': component_id,
@@ -350,11 +391,18 @@ class VirtualEnvironmentOrchestrator:
                 'labels': {
                     'insightx.environment': environment_id,
                     'insightx.component.type': component_type,
-                    'insightx.component.id': component_id
+                    'insightx.component.id': component_id,
+                    'insightx.component.name': str(component_data.get('name') or component_id)[:80]
                 },
                 'detach': True
             }
             
+            memory_limit = _memory_limits().get(component_type)
+            if memory_limit:
+                # Hard cap, with swap allowed up to twice the cap
+                container_config['mem_limit'] = memory_limit
+                container_config['memswap_limit'] = f"{int(memory_limit[:-1]) * 2}{memory_limit[-1]}" if memory_limit[-1].isalpha() else memory_limit
+
             # Run container
             container = self.client.containers.run(**container_config)
             
@@ -478,8 +526,8 @@ class VirtualEnvironmentOrchestrator:
         attacks = [
             {
                 'id': 'sql_injection',
-                'name': 'SQL Injection Attack',
-                'description': 'Exploit SQL injection vulnerabilities in web applications',
+                'name': 'SQL Injection & Database Exposure',
+                'description': 'Probe web endpoints for SQL injection, then read the database with weak credentials (read-only)',
                 'target_components': ['web_server', 'database_server'],
                 'severity': 'high',
                 'estimated_time': '2-5 minutes'
@@ -556,50 +604,112 @@ class VirtualEnvironmentOrchestrator:
         logger.info(f"✅ Attack completed: {attack_id}")
         return result
     
+    ATTACKS = ("port_scan", "brute_force", "sql_injection", "lateral_movement")
+
     async def _load_attack_script(self, attack_id: str):
-        """Dynamically load attack script module"""
-        script_path = Path(f"attack-scripts/{attack_id}.py")
-        
-        if not script_path.exists():
-            raise FileNotFoundError(f"Attack script not found: {script_path}")
-        
-        # Dynamic import would go here
-        # For now, return a mock module
-        class MockAttackModule:
-            async def execute_attack(self, environment, target_components, orchestrator):
-                return {
-                    'success': True,
-                    'vulnerabilities_exploited': ['example_vuln'],
-                    'systems_compromised': target_components,
-                    'data_accessed': ['user_data', 'configuration'],
-                    'persistence_achieved': False,
-                    'lateral_movement': []
-                }
-        
-        return MockAttackModule()
-    
+        """Return a runner that executes attack_id in the attacker container."""
+        if attack_id not in self.ATTACKS:
+            raise FileNotFoundError(f"No such attack: {attack_id}")
+        runner = self
+
+        class ContainerAttack:
+            async def execute_attack(self, environment, target_components=None, orchestrator=None):
+                return await asyncio.to_thread(runner._run_attacker, environment, attack_id)
+
+        return ContainerAttack()
+
+    def _lab_targets(self, environment: Dict) -> List[Dict[str, str]]:
+        """Name, type and private IP of every container in the environment."""
+        network_name = environment["network"].name
+        targets = []
+        for component_id, container in environment["containers"].items():
+            container.reload()
+            labels = container.attrs.get("Config", {}).get("Labels", {}) or {}
+            ip = container.attrs["NetworkSettings"]["Networks"].get(network_name, {}).get("IPAddress")
+            if ip:
+                targets.append({
+                    "id": component_id,
+                    "name": labels.get("insightx.component.name") or component_id,
+                    "lab_type": labels.get("insightx.component.type", "unknown"),
+                    "ip": ip,
+                })
+        return targets
+
+    def _run_attacker(self, environment: Dict, attack_id: str) -> Dict:
+        """Run one attack in a throwaway, locked-down container on the environment's network."""
+        targets = self._lab_targets(environment)
+        container = self.client.containers.run(
+            ATTACKER_IMAGE,
+            [attack_id],
+            environment={"LAB_TARGETS": json.dumps(targets)},
+            network=environment["network"].name,
+            labels={"insightx.environment": environment["id"], "insightx.component.type": "attacker"},
+            mem_limit="160m",
+            memswap_limit="320m",
+            pids_limit=64,
+            cap_drop=["ALL"],
+            security_opt=["no-new-privileges"],
+            read_only=True,
+            tmpfs={"/tmp": "size=16m"},
+            detach=True,
+        )
+        try:
+            outcome = container.wait(timeout=ATTACK_TIMEOUT_SECONDS)
+            output = container.logs(stdout=True, stderr=False).decode("utf-8", "replace").strip()
+            errors = container.logs(stdout=False, stderr=True).decode("utf-8", "replace").strip()
+        except Exception as exc:
+            logger.error(f"❌ Attack {attack_id} did not finish: {exc}")
+            return {"attack_id": attack_id, "simulated": False, "success": False,
+                    "error": "The attack did not finish in time", "findings": [], "systems_compromised": [],
+                    "data_accessed": [], "attack_timeline": []}
+        finally:
+            try:
+                container.remove(force=True)
+            except Exception:
+                pass
+        try:
+            return json.loads(output.splitlines()[-1])
+        except (ValueError, IndexError):
+            logger.error(f"❌ Attack {attack_id} exited {outcome.get('StatusCode')}: {errors[-400:]}")
+            return {"attack_id": attack_id, "simulated": False, "success": False,
+                    "error": "The attack container failed", "findings": [], "systems_compromised": [],
+                    "data_accessed": [], "attack_timeline": []}
+
     async def _assess_attack_impact(self, environment: Dict, attack_result: Dict) -> Dict:
-        """Assess the impact of the attack on the environment"""
+        """Impact derived from what the attack actually achieved."""
+        compromised = attack_result.get("systems_compromised", [])
+        data = attack_result.get("data_accessed", [])
+        severities = [f.get("severity") for f in attack_result.get("findings", [])]
+        if data or "critical" in severities:
+            business_impact = "high"
+        elif compromised or "high" in severities:
+            business_impact = "medium"
+        else:
+            business_impact = "low"
         return {
-            'systems_affected': len(attack_result.get('systems_compromised', [])),
-            'data_compromised': attack_result.get('data_accessed', []),
-            'business_impact': 'medium',
-            'recovery_time': '2-4 hours',
-            'financial_cost': '$10,000 - $50,000'
+            "systems_affected": len(compromised),
+            "data_compromised": data,
+            "findings": len(severities),
+            "business_impact": business_impact,
         }
-    
+
+    _RECOMMENDATIONS = {
+        "weak_credentials": "Replace default and weak passwords; enforce strong passwords, MFA and lockout.",
+        "exposed_database": "Keep databases on a private segment reachable only from the application tier.",
+        "exposed_remote_access": "Disable Telnet/FTP/RDP; allow remote admin only through a bastion or VPN.",
+        "plaintext_transmission": "Encrypt traffic in transit (TLS, SSH, SFTP); remove plaintext protocols.",
+        "information_disclosure": "Hide service versions in banners and keep services patched.",
+        "broken_authentication": "Require authentication on every management API.",
+        "sql_injection": "Use parameterised queries and validate input; add a WAF in front of the app.",
+        "sensitive_data_exposure": "Hash passwords (bcrypt/argon2) and tokenise or encrypt card numbers and SSNs.",
+        "lateral_movement": "Segment the network so workstations cannot reach databases directly.",
+    }
+
     def _generate_security_recommendations(self, attack_result: Dict) -> List[str]:
-        """Generate security recommendations based on attack results"""
-        recommendations = [
-            "Implement input validation and parameterized queries",
-            "Enable Web Application Firewall (WAF)",
-            "Regular security patching and updates",
-            "Implement network segmentation",
-            "Deploy endpoint detection and response (EDR)",
-            "Conduct regular penetration testing"
-        ]
-        return recommendations
-    
+        """Recommendations for the weaknesses this attack actually exploited."""
+        exploited = attack_result.get("vulnerabilities_exploited", [])
+        return [self._RECOMMENDATIONS[v] for v in exploited if v in self._RECOMMENDATIONS]
+
     async def cleanup_environment(self, environment_id: str) -> bool:
         """
         🧹 Clean up virtual environment

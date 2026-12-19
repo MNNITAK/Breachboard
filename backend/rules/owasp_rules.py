@@ -4,6 +4,8 @@ Implements comprehensive OWASP security checks without LLM dependency
 """
 
 from typing import List, Dict, Any, Set
+from matching import matches_any
+from taxonomy import OUTSIDE_ZONES
 from dataclasses import dataclass
 from enum import Enum
 
@@ -372,7 +374,7 @@ class OWASPRuleEngine:
             node_name = node.get('name', '').lower()
             node_type = node.get('properties', {}).get('component_type', '').lower()
             
-            if any(keyword in node_name or keyword in node_type for keyword in legacy_keywords):
+            if matches_any((node_name, node_type), legacy_keywords):
                 self.findings.append(SecurityFinding(
                     rule_id="OWASP-A06-001",
                     title=f"Legacy Component Detected: {node.get('name')}",
@@ -547,131 +549,131 @@ class OWASPRuleEngine:
         keywords = ['auth', 'identity', 'oauth', 'oidc', 'saml', 'sso', 'iam', 'cognito', 'ad', 'ldap']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_database(self, node: Dict) -> bool:
         keywords = ['database', 'db', 'postgres', 'mysql', 'mongo', 'redis', 'dynamodb', 'sql', 'nosql']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_api_gateway(self, node: Dict) -> bool:
         keywords = ['api_gateway', 'api gateway', 'apigw', 'kong', 'nginx']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_web_server(self, node: Dict) -> bool:
         keywords = ['web_server', 'web server', 'apache', 'nginx', 'iis', 'tomcat']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_load_balancer(self, node: Dict) -> bool:
         keywords = ['load_balancer', 'load balancer', 'alb', 'elb', 'nlb', 'haproxy']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_waf(self, node: Dict) -> bool:
         keywords = ['waf', 'web application firewall', 'modsecurity', 'cloudflare']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_firewall(self, node: Dict) -> bool:
         keywords = ['firewall', 'fw', 'security_group', 'nacl', 'palo alto']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_ids_ips(self, node: Dict) -> bool:
         keywords = ['ids', 'ips', 'intrusion', 'snort', 'suricata', 'guardduty']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_siem_component(self, node: Dict) -> bool:
         keywords = ['siem', 'splunk', 'elk', 'sentinel', 'qradar', 'security_monitoring']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_logging_component(self, node: Dict) -> bool:
         keywords = ['log', 'logging', 'cloudwatch', 'stackdriver', 'datadog']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_encryption_component(self, node: Dict) -> bool:
         keywords = ['encryption', 'kms', 'vault', 'hsm', 'key management']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_mfa_component(self, node: Dict) -> bool:
         keywords = ['mfa', 'multi-factor', '2fa', 'totp', 'authenticator']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_backup_system(self, node: Dict) -> bool:
         keywords = ['backup', 'snapshot', 'recovery', 'disaster recovery', 'dr']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_proxy(self, node: Dict) -> bool:
         keywords = ['proxy', 'forward_proxy', 'reverse_proxy', 'squid']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_api_server(self, node: Dict) -> bool:
         keywords = ['api', 'rest', 'graphql', 'microservice']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_validation_service(self, node: Dict) -> bool:
         keywords = ['validation', 'validator', 'input_validation']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_admin_interface(self, node: Dict) -> bool:
         keywords = ['admin', 'management', 'console', 'dashboard']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_internal_service(self, node: Dict) -> bool:
         keywords = ['internal', 'private', 'backend']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_dmz_component(self, node: Dict) -> bool:
         keywords = ['dmz', 'public_subnet', 'edge']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_cicd_component(self, node: Dict) -> bool:
         keywords = ['ci', 'cd', 'jenkins', 'gitlab', 'github actions', 'pipeline']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_signing_service(self, node: Dict) -> bool:
         keywords = ['signing', 'sigstore', 'cosign', 'notary']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_rate_limiter(self, node: Dict) -> bool:
         keywords = ['rate_limit', 'throttle', 'rate limiter']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_db_connection(self, conn: Dict, nodes: List[Dict]) -> bool:
         """Check if connection is to a database"""
@@ -708,7 +710,7 @@ class OWASPRuleEngine:
         external_keywords = ['external', 'internet', 'public', 'third-party', 'api']
         name = target_node.get('name', '').lower()
         
-        return any(kw in name for kw in external_keywords)
+        return matches_any((name,), external_keywords)
     
     def _detect_network_zones(self, nodes: List[Dict], connections: List[Dict]) -> Set[str]:
         """Detect distinct network zones in architecture"""
@@ -717,7 +719,10 @@ class OWASPRuleEngine:
         for node in nodes:
             props = node.get('properties', {})
             tier = props.get('tier', 'unknown')
-            zone = props.get('zone', tier)
+            zone = props.get('zone') or tier
+            # The internet and outside actors are not a segment of the system itself.
+            if zone in OUTSIDE_ZONES:
+                continue
             zones.add(zone)
         
         return zones

@@ -4,6 +4,7 @@ Implements Microsoft's STRIDE methodology for threat identification
 """
 
 from typing import List, Dict, Any
+from matching import matches_any
 from dataclasses import dataclass
 from enum import Enum
 
@@ -608,41 +609,41 @@ class STRIDEThreatEngine:
         keywords = ['api', 'rest', 'graphql', 'endpoint', 'gateway']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_database(self, node: Dict) -> bool:
         keywords = ['database', 'db', 'postgres', 'mysql', 'mongo', 'redis', 'sql']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_web_server(self, node: Dict) -> bool:
         keywords = ['web_server', 'web server', 'apache', 'nginx', 'iis']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_storage(self, node: Dict) -> bool:
         keywords = ['storage', 's3', 'blob', 'file_storage', 'bucket']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_container(self, node: Dict) -> bool:
         keywords = ['container', 'docker', 'pod', 'kubernetes']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_critical_component(self, node: Dict) -> bool:
         critical_types = ['database', 'authentication', 'api_gateway', 'load_balancer']
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(ct in comp_type for ct in critical_types)
+        return matches_any((comp_type,), critical_types)
     
     def _is_rate_limiter(self, node: Dict) -> bool:
         keywords = ['rate_limit', 'throttle', 'rate limiter']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _connection_has_auth(self, connection: Dict) -> bool:
         props = connection.get('properties', {})

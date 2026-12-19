@@ -1,12 +1,60 @@
 "use client";
 
 import React, { useState } from 'react';
+import {
+  Cloud, Cpu, Hospital, Landmark, LayoutTemplate, MessagesSquare, Network, Search, ShoppingCart, Wallet,
+  Workflow, type LucideIcon,
+} from 'lucide-react';
 import { ArchitectureTemplate, allTemplates } from '../../utils/architectureTemplates';
+import { Modal } from '../ui/modal';
+import { Button } from '../ui/button';
+import { Badge, type BadgeTone } from '../ui/badge';
+import { cn } from '../../utils/cn';
 
 interface TemplateGalleryModalProps {
   isOpen: boolean;
   onClose: () => void;
   onTemplateSelect: (template: ArchitectureTemplate) => void;
+}
+
+/** Icons per template, so the gallery does not depend on the emoji in the template data. */
+const TEMPLATE_ICONS: Record<string, LucideIcon> = {
+  template_ecommerce: ShoppingCart,
+  template_healthcare: Hospital,
+  template_banking: Landmark,
+  template_saas: Cloud,
+  template_social: MessagesSquare,
+  template_iot: Cpu,
+};
+
+const TYPE_ICONS: Record<string, LucideIcon> = {
+  'e-commerce': ShoppingCart,
+  healthcare: Hospital,
+  financial: Landmark,
+  saas: Cloud,
+  social: MessagesSquare,
+  iot: Cpu,
+};
+
+function templateIcon(template: ArchitectureTemplate): LucideIcon {
+  return TEMPLATE_ICONS[template.id] || TYPE_ICONS[template.type] || LayoutTemplate;
+}
+
+const COMPLEXITY_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'simple', label: 'Simple' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'complex', label: 'Complex' },
+] as const;
+
+const COMPLEXITY_TONES: Record<string, BadgeTone> = {
+  simple: 'success',
+  medium: 'warning',
+  complex: 'danger',
+};
+
+function count(list: unknown[] | undefined): number {
+  return Array.isArray(list) ? list.length : 0;
 }
 
 export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
@@ -19,203 +67,177 @@ export const TemplateGalleryModal: React.FC<TemplateGalleryModalProps> = ({
 
   if (!isOpen) return null;
 
+  const query = searchQuery.trim().toLowerCase();
   const filteredTemplates = allTemplates.filter(template => {
-    const matchesSearch = 
-      template.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      template.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      template.tags.some(tag => tag.toLowerCase().includes(searchQuery.toLowerCase()));
-    
-    const matchesComplexity = 
+    const matchesSearch =
+      !query ||
+      template.name.toLowerCase().includes(query) ||
+      template.description.toLowerCase().includes(query) ||
+      template.category.toLowerCase().includes(query) ||
+      template.tags.some(tag => tag.toLowerCase().includes(query));
+
+    const matchesComplexity =
       selectedComplexity === 'all' || template.complexity === selectedComplexity;
-    
+
     return matchesSearch && matchesComplexity;
   });
 
-  const getComplexityColor = (complexity: string) => {
-    const colors = {
-      simple: 'bg-green-100 text-green-700 border-green-300',
-      medium: 'bg-yellow-100 text-yellow-700 border-yellow-300',
-      complex: 'bg-red-100 text-red-700 border-red-300'
-    };
-    return colors[complexity as keyof typeof colors] || colors.medium;
-  };
-
-  const getComplexityBadge = (complexity: string) => {
-    const badges = {
-      simple: '⚡ Simple',
-      medium: '⚙️ Medium',
-      complex: '🔥 Complex'
-    };
-    return badges[complexity as keyof typeof badges] || complexity;
-  };
+  const toolbar = (
+    <div className="flex flex-col gap-3 px-6 py-3 sm:flex-row sm:items-center">
+      <div className="relative flex-1">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search by name, industry or tag"
+          aria-label="Search templates"
+          className="h-9 w-full rounded-lg border border-line-strong bg-surface-2 pl-9 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/25"
+        />
+      </div>
+      <div
+        role="radiogroup"
+        aria-label="Complexity"
+        className="inline-flex shrink-0 rounded-lg border border-line-strong bg-surface-2 p-0.5"
+      >
+        {COMPLEXITY_FILTERS.map(({ id, label }) => {
+          const active = selectedComplexity === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setSelectedComplexity(id)}
+              className={cn(
+                'h-8 rounded-md px-3 text-[13px] font-medium transition-colors',
+                active ? 'bg-surface-3 text-zinc-50 shadow-sm ring-1 ring-white/10' : 'text-zinc-400 hover:text-zinc-100'
+              )}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md">
-      <div className="bg-gradient-to-br from-gray-900 to-gray-800 rounded-2xl shadow-2xl w-full max-w-6xl max-h-[90vh] overflow-hidden border border-cyan-500/30">
-        {/* Header */}
-        <div className="bg-gradient-to-r from-cyan-600 via-blue-600 to-purple-600 text-white px-8 py-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <span className="text-5xl">📐</span>
-              <div>
-                <h2 className="text-3xl font-bold">Architecture Templates</h2>
-                <p className="text-cyan-100 text-sm mt-1">Pre-built architectures for common systems • Start building instantly</p>
-              </div>
-            </div>
-            <button
-              onClick={onClose}
-              className="text-white hover:text-cyan-100 text-3xl font-bold transition-colors hover:rotate-90 transform duration-300"
-            >
-              ×
-            </button>
-          </div>
-        </div>
-
-        {/* Search and Filters */}
-        <div className="px-8 py-6 bg-gray-800/50 border-b border-gray-700">
-          <div className="flex gap-4 items-center">
-            {/* Search */}
-            <div className="flex-1 relative">
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="🔍 Search templates by name, description, or tags..."
-                className="w-full px-5 py-3 pl-12 bg-gray-700/50 border border-gray-600 rounded-xl text-white placeholder-gray-400 focus:ring-2 focus:ring-cyan-500 focus:border-transparent"
-              />
-              <span className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 text-xl">
-                🔍
-              </span>
-            </div>
-
-            {/* Complexity Filter */}
-            <div className="flex gap-2">
-              {['all', 'simple', 'medium', 'complex'].map((complexity) => (
-                <button
-                  key={complexity}
-                  onClick={() => setSelectedComplexity(complexity)}
-                  className={`px-4 py-2 rounded-lg font-medium text-sm transition-all ${
-                    selectedComplexity === complexity
-                      ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-600/50'
-                      : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                  }`}
-                >
-                  {complexity === 'all' ? '🌐 All' : getComplexityBadge(complexity)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Results count */}
-          <div className="mt-3 text-gray-400 text-sm">
-            Found <span className="text-cyan-400 font-semibold">{filteredTemplates.length}</span> template{filteredTemplates.length !== 1 ? 's' : ''}
-          </div>
-        </div>
-
-        {/* Template Grid */}
-        <div className="p-8 overflow-y-auto max-h-[calc(90vh-280px)]">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredTemplates.map((template) => (
+    <Modal
+      onClose={onClose}
+      icon={LayoutTemplate}
+      tone="accent"
+      size="xl"
+      title="Architecture Templates"
+      description="Pre-built architectures for common systems. Everything stays editable after loading."
+      headerExtra={
+        <Badge tone="neutral" className="tabular-nums">
+          {filteredTemplates.length} of {allTemplates.length}
+        </Badge>
+      }
+      subheader={toolbar}
+      footer={
+        <>
+          <p className="mr-auto text-[13px] text-zinc-500">Loading a template replaces the current canvas.</p>
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      }
+    >
+      {filteredTemplates.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {filteredTemplates.map((template) => {
+            const Icon = templateIcon(template);
+            const nodeCount = count(template.nodes);
+            const connectionCount = count(template.connections);
+            const tags = (template.tags ?? []).filter(Boolean);
+            return (
               <div
                 key={template.id}
-                className="group relative bg-gradient-to-br from-gray-800 to-gray-900 rounded-xl p-6 border border-gray-700 hover:border-cyan-500 transition-all duration-300 cursor-pointer hover:shadow-2xl hover:shadow-cyan-500/20 hover:-translate-y-1"
+                role="button"
+                tabIndex={0}
+                aria-label={`Use the ${template.name} template`}
                 onClick={() => onTemplateSelect(template)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onTemplateSelect(template);
+                  }
+                }}
+                className="group flex cursor-pointer flex-col rounded-xl border border-line bg-surface-2 p-4 transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:border-indigo-400/50"
               >
-                {/* Template Icon */}
-                <div className="absolute -top-4 -right-4 text-6xl opacity-20 group-hover:opacity-40 transition-opacity">
-                  {template.icon}
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/12 text-indigo-300 ring-1 ring-indigo-400/25">
+                    <Icon className="h-[18px] w-[18px]" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-sm font-semibold text-zinc-50">{template.name}</h3>
+                    {template.category && <p className="mt-0.5 text-xs text-zinc-500">{template.category}</p>}
+                  </div>
+                  {template.complexity && (
+                    <Badge tone={COMPLEXITY_TONES[template.complexity] ?? 'neutral'} className="capitalize">
+                      {template.complexity}
+                    </Badge>
+                  )}
                 </div>
 
-                {/* Complexity Badge */}
-                <div className="mb-4">
-                  <span className={`inline-block px-3 py-1 rounded-full text-xs font-semibold border ${getComplexityColor(template.complexity)}`}>
-                    {getComplexityBadge(template.complexity)}
+                {template.description && (
+                  <p className="mt-3 line-clamp-2 text-[13px] leading-relaxed text-zinc-400">{template.description}</p>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Network className="h-3.5 w-3.5 text-zinc-500" />
+                    <span className="font-mono tabular-nums text-zinc-200">{nodeCount}</span> components
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Workflow className="h-3.5 w-3.5 text-zinc-500" />
+                    <span className="font-mono tabular-nums text-zinc-200">{connectionCount}</span> connections
                   </span>
                 </div>
 
-                {/* Template Info */}
-                <div className="relative z-10">
-                  <div className="flex items-start gap-3 mb-3">
-                    <span className="text-4xl">{template.icon}</span>
-                    <div className="flex-1">
-                      <h3 className="text-xl font-bold text-white group-hover:text-cyan-400 transition-colors">
-                        {template.name}
-                      </h3>
-                      <p className="text-gray-400 text-xs mt-1">{template.category}</p>
+                <div className="mt-auto pt-4">
+                  {tags.length > 0 && (
+                    <div className="mb-3 flex flex-wrap gap-1.5">
+                      {tags.slice(0, 4).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-zinc-400 ring-1 ring-inset ring-white/[0.06]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
                     </div>
-                  </div>
-
-                  <p className="text-gray-300 text-sm mb-4 line-clamp-3">
-                    {template.description}
-                  </p>
-
-                  {/* Stats */}
-                  <div className="grid grid-cols-2 gap-2 mb-4">
-                    <div className="bg-gray-700/50 rounded-lg p-2 text-center">
-                      <div className="text-cyan-400 font-bold text-lg">{template.nodes.length}</div>
-                      <div className="text-gray-400 text-xs">Components</div>
-                    </div>
-                    <div className="bg-gray-700/50 rounded-lg p-2 text-center">
-                      <div className="text-purple-400 font-bold text-lg">{template.connections.length}</div>
-                      <div className="text-gray-400 text-xs">Connections</div>
-                    </div>
-                  </div>
-
-                  {/* Tags */}
-                  <div className="flex flex-wrap gap-2 mb-4">
-                    {template.tags.slice(0, 3).map((tag, idx) => (
-                      <span
-                        key={idx}
-                        className="px-2 py-1 bg-gray-700/70 text-gray-300 text-xs rounded-md"
-                      >
-                        #{tag}
+                  )}
+                  <div className="flex items-center justify-between border-t border-line pt-3">
+                    {template.estimatedCost ? (
+                      <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
+                        <Wallet className="h-3.5 w-3.5 text-zinc-500" />
+                        <span className="text-zinc-500">Est.</span>
+                        <span className="tabular-nums text-zinc-200">{template.estimatedCost}</span>
                       </span>
-                    ))}
-                  </div>
-
-                  {/* Cost */}
-                  <div className="flex items-center justify-between pt-4 border-t border-gray-700">
-                    <span className="text-gray-400 text-xs">Est. Cost</span>
-                    <span className="text-green-400 font-semibold text-sm">{template.estimatedCost}</span>
-                  </div>
-
-                  {/* Hover overlay */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-cyan-600/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity rounded-xl pointer-events-none"></div>
-
-                  {/* Select button (appears on hover) */}
-                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button className="px-6 py-3 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-lg shadow-lg transform hover:scale-105 transition-all">
-                      ✨ Use Template
-                    </button>
+                    ) : (
+                      <span />
+                    )}
+                    <span className="text-xs font-medium text-indigo-300 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                      Use template
+                    </span>
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-
-          {/* No results */}
-          {filteredTemplates.length === 0 && (
-            <div className="text-center py-16">
-              <div className="text-6xl mb-4">🔍</div>
-              <h3 className="text-2xl font-bold text-gray-400 mb-2">No templates found</h3>
-              <p className="text-gray-500">Try adjusting your search or filters</p>
-            </div>
-          )}
+            );
+          })}
         </div>
-
-        {/* Footer */}
-        <div className="bg-gray-800/80 px-8 py-4 border-t border-gray-700 flex items-center justify-between">
-          <div className="text-gray-400 text-sm">
-            💡 <span className="text-gray-300">Tip:</span> Templates are fully customizable after loading
+      ) : (
+        <div className="flex flex-col items-center justify-center py-16 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04]">
+            <Search className="h-4 w-4 text-zinc-400" />
           </div>
-          <button
-            onClick={onClose}
-            className="px-6 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg font-medium transition-colors"
-          >
-            Close
-          </button>
+          <p className="mt-3 text-sm text-zinc-300">No templates match your filters</p>
+          <p className="mt-1 text-[13px] text-zinc-500">Try a different search term or complexity.</p>
         </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 };

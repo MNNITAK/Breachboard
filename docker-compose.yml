@@ -1,0 +1,51 @@
+# Runs the UI and the rule-based API together:  docker compose up --build
+# MongoDB is optional: the UI works without it (architectures are kept in the
+# browser). Start it with:  docker compose --profile db up --build
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    # Optional secrets (Azure OpenAI for the AI features). The file is git-ignored.
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8000:8000"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    build:
+      context: client/src/my-next-app
+      args:
+        # Baked into the browser bundle at build time: the URL the user's browser uses to reach the API.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api}
+    environment:
+      MONGO_URI: ${MONGO_URI:-}
+      DB_NAME: ${DB_NAME:-insightx}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:7
+    profiles: ["db"]
+    volumes:
+      - mongo-data:/data/db
+    restart: unless-stopped
+    # Not published to the host. Reach it from the web service as mongodb://mongo:27017
+
+volumes:
+  mongo-data:

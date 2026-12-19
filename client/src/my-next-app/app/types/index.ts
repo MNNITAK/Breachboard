@@ -3,7 +3,7 @@
  * Defines interfaces for components, nodes, connections, and architecture management
  */
 
-import { Node, Edge } from 'reactflow';
+import { Node, Edge, NodeChange, EdgeChange, Connection } from 'reactflow';
 
 // Base component configuration structure from JSON files
 export interface ComponentConfiguration {
@@ -11,7 +11,7 @@ export interface ComponentConfiguration {
   icon: string;
   category: string;
   description: string;
-  configurations: Record<string, any>;
+  configurations: Record<string, unknown>;
   common_vulnerabilities?: string[];
 }
 
@@ -31,8 +31,8 @@ export interface CustomNodeData {
   name: string;
   icon: string;
   description: string;
-  properties?: Record<string, any>;
-  configurations?: Record<string, Record<string, any>>;
+  properties?: Record<string, unknown>;
+  configurations?: Record<string, Record<string, unknown>>;
   category: string;
   configured?: boolean;
 }
@@ -40,68 +40,75 @@ export interface CustomNodeData {
 // Custom node type for React Flow - using Node as the base type structure
 export type CustomNode = Node<CustomNodeData>;
 
-// Enhanced connection configuration types (from the Enhanced Connection Modal)
+// Enhanced connection configuration, as produced by the Enhanced Connection Modal.
+export type EnhancedConnectionType =
+  | 'database_query'
+  | 'api_call'
+  | 'file_transfer'
+  | 'authentication_flow';
+
+export interface AttackVectorFlag {
+  vulnerable: boolean;
+  method?: string;
+  entry_points?: string[];
+  restricted_paths?: string[];
+}
+
 export interface EnhancedConnectionConfig {
-  // Basic Configuration
-  name: string;
-  description: string;
-  direction: 'inbound' | 'outbound' | 'bidirectional';
-  
-  // Security Configuration
-  encryption: boolean;
-  authentication_required: boolean;
-  authorization_level: 'none' | 'basic' | 'elevated' | 'admin';
-  ssl_tls: boolean;
-  certificate_validation: boolean;
-  
-  // Type-specific configurations
-  database?: {
-    connection_type: 'read' | 'write' | 'read-write';
-    database_name: string;
-    table_access: string;
-    query_type: 'SELECT' | 'INSERT' | 'UPDATE' | 'DELETE' | 'mixed';
-    connection_pooling: boolean;
-    timeout_seconds: number;
-    max_connections: number;
+  connection_type: EnhancedConnectionType;
+  protocol?: string;
+  security_configuration: {
+    encryption: {
+      enabled: boolean;
+      method: string;
+    };
+    authentication: {
+      required: boolean;
+      methods: string[];
+    };
+    access_control: {
+      restrictions: string[];
+      policies: string[];
+    };
   };
-  
-  api?: {
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
-    endpoint: string;
-    authentication_type: 'none' | 'basic' | 'bearer' | 'oauth' | 'api-key';
-    rate_limiting: boolean;
-    rate_limit_requests: number;
-    rate_limit_window: string;
-    response_format: 'json' | 'xml' | 'plain' | 'binary';
-    timeout_seconds: number;
+  database_operations?: {
+    allowed_operations: string[];
+    sensitive_data: string[];
+    parameterized_queries: boolean;
+    query_examples: string[];
   };
-  
-  file_transfer?: {
-    protocol: 'FTP' | 'SFTP' | 'SCP' | 'HTTP' | 'HTTPS';
-    file_types: string;
-    max_file_size_mb: number;
-    compression: boolean;
-    virus_scanning: boolean;
-    access_control: boolean;
-    audit_logging: boolean;
+  api_endpoints?: {
+    public: Array<{
+      path: string;
+      method: string;
+      requires_privilege: string;
+      authorization_checks: boolean;
+      data_returned: string[];
+      vulnerability?: string;
+    }>;
   };
-  
-  authentication?: {
-    auth_method: 'password' | 'mfa' | 'sso' | 'certificate' | 'biometric';
-    session_management: boolean;
-    session_timeout_minutes: number;
-    password_policy: boolean;
-    account_lockout: boolean;
-    audit_logging: boolean;
+  file_transfer_details?: {
+    file_types: string[];
+    max_size_mb: number;
+    antivirus_scanning: boolean;
+    path_restrictions: boolean;
   };
-  
-  // Attack vectors
-  attack_vectors: {
-    sql_injection: boolean;
-    idor: boolean;
-    path_traversal: boolean;
-    xss: boolean;
-    privilege_escalation: boolean;
+  auth_flow_config?: {
+    password_policy: {
+      min_length: number;
+      complexity_required: boolean;
+    };
+    multi_factor: {
+      enabled: boolean;
+      methods: string[];
+    };
+    session_management: {
+      session_timeout: string;
+      concurrent_sessions: number;
+    };
+  };
+  properties: {
+    attack_vectors: Record<string, AttackVectorFlag>;
   };
 }
 
@@ -109,7 +116,7 @@ export interface EnhancedConnectionConfig {
 export interface CustomEdgeData {
   id: string;
   type: string;
-  properties?: Record<string, any>;
+  properties?: Record<string, unknown>;
   protocol?: string;
   encrypted?: boolean;
   bandwidth?: string;
@@ -127,6 +134,14 @@ export interface NetworkZone {
   trust_level: 'low' | 'medium' | 'high';
   internet_facing: boolean;
   color?: string;
+  /** Zone kind from the catalog (dmz, private_subnet, region...) when drawn as a frame */
+  kind?: string;
+  /** 0 untrusted ... 4 restricted; null for location frames */
+  trust?: number | null;
+  /** Frame position and size on the canvas */
+  bounds?: { x: number; y: number; width: number; height: number };
+  /** Ids of the components inside the frame */
+  components?: string[];
 }
 
 // Architecture metadata
@@ -152,7 +167,8 @@ export interface ArchitectureNode {
   id: string;
   type: string;
   name: string;
-  properties: Record<string, any>;
+  category?: string;
+  properties: Record<string, unknown>;
   position: {
     x: number;
     y: number;
@@ -166,7 +182,7 @@ export interface ArchitectureConnection {
   source: string;
   target: string;
   type: string;
-  properties?: Record<string, any>;
+  properties?: Record<string, unknown>;
   // Enhanced configuration for detailed connection analysis
   enhanced_config?: EnhancedConnectionConfig;
 }
@@ -214,9 +230,9 @@ export interface AppState {
 
 // Event handlers
 export interface FlowEventHandlers {
-  onNodesChange: (changes: any[]) => void;
-  onEdgesChange: (changes: any[]) => void;
-  onConnect: (connection: any) => void;
+  onNodesChange: (changes: NodeChange[]) => void;
+  onEdgesChange: (changes: EdgeChange[]) => void;
+  onConnect: (connection: Connection) => void;
   onNodeClick: (event: React.MouseEvent, node: CustomNode) => void;
   onEdgeClick: (event: React.MouseEvent, edge: CustomEdge) => void;
   onDrop: (event: React.DragEvent) => void;

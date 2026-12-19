@@ -13,46 +13,14 @@ from typing import Dict, Any, List, Optional
 import importlib.util
 import os
 
-# Import existing rule engines
-sys.path.append(os.path.join(os.path.dirname(__file__), 'backend', 'rules'))
+# The rule engines live in backend/rules and use flat imports.
+_RULES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'rules')
+if _RULES_DIR not in sys.path:
+    sys.path.insert(0, _RULES_DIR)
 
-try:
-    from backend.rules.owasp_rules import OWASPRuleEngine, SecurityFinding
-    from backend.rules.mitre_attack_mapper import AttackTechnique, AttackTactic
-    from backend.rules.stride_rules import Threat, ThreatCategory
-except ImportError:
-    print("Warning: Could not import existing rule engines. Creating mock classes...")
-    # Create mock classes for standalone operation
-    class SecurityFinding:
-        def __init__(self, **kwargs):
-            for k, v in kwargs.items():
-                setattr(self, k, v)
-    
-    class OWASPRuleEngine:
-        def analyze_architecture(self, arch):
-            return []
-    
-    class AttackTechnique:
-        def __init__(self, **kwargs):
-            for k, v in kwargs.items():
-                setattr(self, k, v)
-    
-    class AttackTactic:
-        INITIAL_ACCESS = "Initial Access"
-        PRIVILEGE_ESCALATION = "Privilege Escalation"
-        LATERAL_MOVEMENT = "Lateral Movement"
-        COLLECTION = "Collection"
-        EXFILTRATION = "Exfiltration"
-    
-    class Threat:
-        def __init__(self, **kwargs):
-            for k, v in kwargs.items():
-                setattr(self, k, v)
-    
-    class ThreatCategory:
-        SPOOFING = "Spoofing"
-        TAMPERING = "Tampering"
-        INFORMATION_DISCLOSURE = "Information Disclosure"
+from owasp_rules import OWASPRuleEngine, SecurityFinding
+from mitre_attack_mapper import AttackTechnique, AttackTactic
+from stride_rules import Threat, ThreatCategory
 
 from attack_simulation import AttackSimulationEngine
 from vm_components import VM_COMPONENTS, get_component_by_type
@@ -100,6 +68,15 @@ class EnhancedVMAttackEngine(AttackSimulationEngine):
             attack_scenarios.extend(self._get_generic_attacks(architecture))
             break
         
+        # One rule can fire several times (e.g. once per unencrypted connection). Give every scenario
+        # a unique, stable id so each one can be selected and executed: rule_id, rule_id_2, ...
+        seen: Dict[str, int] = {}
+        for scenario in attack_scenarios:
+            base = scenario["id"]
+            seen[base] = seen.get(base, 0) + 1
+            if seen[base] > 1:
+                scenario["id"] = f"{base}_{seen[base]}"
+
         return attack_scenarios[:25]  # Return top 25 scenarios
     
     def _generate_owasp_attacks(self, findings: List[SecurityFinding], architecture: Dict) -> List[Dict]:
@@ -110,8 +87,8 @@ class EnhancedVMAttackEngine(AttackSimulationEngine):
         for finding in findings:
             if hasattr(finding, 'owasp_category'):
                 attack = {
-                    "id": f"owasp_{finding.rule_id.lower().replace('-', '_')}",
-                    "name": f"OWASP {finding.title}",
+                    "id": finding.rule_id.lower().replace('-', '_'),
+                    "name": finding.title,
                     "description": finding.description,
                     "category": "OWASP Top 10",
                     "severity": finding.severity.value if hasattr(finding.severity, 'value') else str(finding.severity),
@@ -548,32 +525,34 @@ class EnhancedVMAttackEngine(AttackSimulationEngine):
         return simulation_result
     
     def _update_canvas_from_results(self, results: Dict):
-        """Update canvas state based on attack simulation results"""
-        
+        """Update per-node state from the simulation result (keyed by node id)."""
+
+        now = datetime.now().isoformat()
         for phase in results.get("attack_phases", []):
             for compromise in phase.get("successful_compromises", []):
-                component_id = compromise.get("target_component")
-                if component_id in self.canvas_state:
-                    self.canvas_state[component_id]["status"] = "compromised"
-                    self.canvas_state[component_id]["compromise_level"] = self._calculate_compromise_level(compromise)
-                    self.canvas_state[component_id]["last_updated"] = datetime.now().isoformat()
-                    self.canvas_state[component_id]["attack_indicators"].append({
-                        "type": compromise.get("attack_vector", "unknown"),
-                        "severity": compromise.get("impact_severity", "medium"),
-                        "timestamp": datetime.now().isoformat()
-                    })
-        
-        # Mark components under attack but not yet compromised
+                node_id = compromise.get("target_node_id")
+                state = self.canvas_state.get(node_id)
+                if state is None:
+                    continue
+                state["status"] = "compromised"
+                state["compromise_level"] = max(
+                    state["compromise_level"], self._calculate_compromise_level(compromise)
+                )
+                state["last_updated"] = now
+                state["attack_indicators"].append({
+                    "type": compromise.get("attack_vector", "unknown"),
+                    "severity": compromise.get("impact_severity", "medium"),
+                    "timestamp": now
+                })
+
+        # Nodes that were attacked but held
         for phase in results.get("attack_phases", []):
             for attempt in phase.get("failed_attempts", []):
-                # Extract component name from attempt description if available
-                target = attempt.get("target", "unknown")
-                for node_id in self.canvas_state:
-                    if target in node_id or node_id in target:
-                        if self.canvas_state[node_id]["status"] == "safe":
-                            self.canvas_state[node_id]["status"] = "under_attack"
-                            self.canvas_state[node_id]["last_updated"] = datetime.now().isoformat()
-    
+                state = self.canvas_state.get(attempt.get("target_node_id"))
+                if state is not None and state["status"] == "safe":
+                    state["status"] = "under_attack"
+                    state["last_updated"] = now
+
     def get_canvas_status(self) -> Dict:
         """Get current canvas node status for real-time updates"""
         return self.canvas_state
@@ -637,21 +616,23 @@ class EnhancedVMAttackEngine(AttackSimulationEngine):
     
     # Mapping functions
     def _map_owasp_to_attack_type(self, finding) -> str:
-        """Map OWASP finding to attack type"""
+        """Map an OWASP finding to the attack type that exploits it, by Top 10 category."""
         mapping = {
-            "injection": "sql_injection",
-            "access_control": "privilege_escalation",
-            "cryptographic": "credential_theft",
-            "misconfiguration": "reconnaissance",
-            "auth": "brute_force"
+            "a01": "privilege_escalation",    # Broken Access Control
+            "a02": "data_exfiltration",       # Cryptographic Failures
+            "a03": "sql_injection",           # Injection
+            "a04": "lateral_movement",        # Insecure Design
+            "a05": "brute_force",             # Security Misconfiguration (default credentials)
+            "a06": "remote_code_execution",   # Vulnerable and Outdated Components
+            "a07": "brute_force",             # Identification and Authentication Failures
+            "a08": "file_upload",             # Software and Data Integrity Failures
+            "a09": "data_exfiltration",       # Logging and Monitoring Failures (undetected theft)
+            "a10": "remote_code_execution",   # Server-Side Request Forgery
         }
-        
-        rule_id = finding.rule_id.lower()
-        for key, attack_type in mapping.items():
-            if key in rule_id:
-                return attack_type
-        
-        return "unknown"
+
+        parts = finding.rule_id.lower().split("-")
+        category = parts[1] if len(parts) > 1 else ""
+        return mapping.get(category, "unknown")
     
     def _map_mitre_to_attack_type(self, technique) -> str:
         """Map MITRE technique to attack type"""

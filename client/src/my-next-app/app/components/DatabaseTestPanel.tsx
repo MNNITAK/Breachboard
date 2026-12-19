@@ -1,6 +1,7 @@
 /**
- * Database Test Panel Component
- * Provides UI for testing database operations
+ * Database Test Panel Component (development only)
+ * Checks the optional MongoDB persistence through the app's own API routes.
+ * It never talks to the database directly: that code cannot run in a browser.
  */
 
 'use client';
@@ -10,7 +11,7 @@ import React, { useState } from 'react';
 interface TestResult {
   success: boolean;
   message: string;
-  data?: any;
+  data?: unknown;
 }
 
 export default function DatabaseTestPanel() {
@@ -18,7 +19,7 @@ export default function DatabaseTestPanel() {
   const [isLoading, setIsLoading] = useState(false);
   const [showPanel, setShowPanel] = useState(false);
 
-  const runTest = async (testName: string, testFunction: () => Promise<any>) => {
+  const runTest = async (testName: string, testFunction: () => Promise<unknown>) => {
     setIsLoading(true);
     try {
       const result = await testFunction();
@@ -45,25 +46,16 @@ export default function DatabaseTestPanel() {
   const testHealthCheck = async () => {
     const response = await fetch('/api/health');
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Health check failed');
+    if (data.database?.status === 'not_configured') {
+      throw new Error('MONGO_URI is not set, so persistence is off. The app still works from browser storage.');
+    }
+    if (!response.ok) throw new Error(data.database?.error || data.error || 'Health check failed');
     return data;
   };
 
-  const testMigration = async () => {
-    // Import and run migration
-    const { runMigration } = await import('../../lib/migration');
-    return await runMigration();
-  };
-
-  const testDatabaseOps = async () => {
-    // Import and run database tests
-    const { runAllTests } = await import('../../lib/test-database');
-    return await runAllTests();
-  };
-
   const testApiEndpoints = async () => {
-    const tests = [];
-    
+    const tests: Array<{ endpoint: string; status: string; data?: unknown; error?: string }> = [];
+
     // Test each API endpoint
     const endpoints = [
       { name: 'architectures', url: '/api/architectures?user_id=sample_user_123&limit=5' },
@@ -77,7 +69,7 @@ export default function DatabaseTestPanel() {
         const data = await response.json();
         tests.push({
           endpoint: endpoint.name,
-          status: response.ok ? 'success' : 'failed',
+          status: response.ok ? 'success' : `failed (HTTP ${response.status})`,
           data: data
         });
       } catch (error) {
@@ -88,7 +80,13 @@ export default function DatabaseTestPanel() {
         });
       }
     }
-    
+
+    const failed = tests.filter(test => test.status !== 'success');
+    if (failed.length > 0) {
+      throw new Error(
+        failed.map(test => `${test.endpoint}: ${test.error || test.status}`).join('; ')
+      );
+    }
     return tests;
   };
 
@@ -98,20 +96,22 @@ export default function DatabaseTestPanel() {
 
   if (!showPanel) {
     return (
-      <div className="fixed bottom-4 right-4 z-50">
+      <div className="fixed right-[316px] top-[68px] z-30">
         <button
+          type="button"
           onClick={() => setShowPanel(true)}
-          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow-lg"
+          title="Development only: test the MongoDB routes"
+          className="rounded-md border border-dashed border-line-strong bg-surface/80 px-2.5 py-1 text-[11px] text-zinc-500 backdrop-blur transition-colors hover:text-zinc-200"
         >
-          🧪 Database Tests
+          Dev · DB tests
         </button>
       </div>
     );
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-auto">
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+      <div className="bg-white text-gray-900 rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-auto">
         <div className="p-6">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-2xl font-bold text-gray-800">🧪 Database Test Panel</h2>
@@ -140,21 +140,6 @@ export default function DatabaseTestPanel() {
               🌐 Test API Endpoints
             </button>
 
-            <button
-              onClick={() => runTest('database', testDatabaseOps)}
-              disabled={isLoading}
-              className="bg-purple-600 hover:bg-purple-700 disabled:bg-gray-400 text-white px-4 py-3 rounded-lg"
-            >
-              🗄️ Test Database CRUD
-            </button>
-
-            <button
-              onClick={() => runTest('migration', testMigration)}
-              disabled={isLoading}
-              className="bg-orange-600 hover:bg-orange-700 disabled:bg-gray-400 text-white px-4 py-3 rounded-lg"
-            >
-              📦 Run Migration
-            </button>
           </div>
 
           <div className="flex gap-4 mb-6">
@@ -191,7 +176,7 @@ export default function DatabaseTestPanel() {
                 <p className={`text-sm ${result.success ? 'text-green-700' : 'text-red-700'}`}>
                   {result.message}
                 </p>
-                {result.data && (
+                {result.data !== undefined && (
                   <details className="mt-2">
                     <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-800">
                       View Details

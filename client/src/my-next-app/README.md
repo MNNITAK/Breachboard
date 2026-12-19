@@ -1,198 +1,76 @@
-# InsightX Architecture Builder
+# InsightX Architecture Builder (web app)
 
-A comprehensive React Flow-based GUI application for creating and managing system architecture diagrams with drag-and-drop functionality.
+The browser front end of InsightX: draw an IT architecture on a canvas, then send it to the
+analysis backend for rule-based security analysis, healing suggestions and model-based attack
+simulation.
 
-## 🚀 Features
+## Run it
 
-### ✅ Completed Features
-
-1. **Component Library Management**
-   - Automatic loading of component configurations from JSON files
-   - Categorized component sidebar with search functionality
-   - Support for multiple component types (Security, Network, Cloud, etc.)
-
-2. **Drag & Drop Interface**
-   - Intuitive drag-and-drop from sidebar to canvas
-   - Smart positioning to avoid overlaps
-   - Visual feedback during drag operations
-
-3. **Interactive Canvas**
-   - React Flow-powered canvas with zoom, pan, and fit-to-view
-   - Custom node components with rich visual information
-   - Connection system with validation
-   - Multi-selection and keyboard shortcuts
-
-4. **Architecture Management**
-   - Save/Load architectures to localStorage
-   - Export architectures as JSON files
-   - Auto-save functionality for work preservation
-   - Architecture metadata management
-
-5. **Component Configuration**
-   - Properties panel for selected nodes/edges
-   - Real-time configuration updates
-   - Component status tracking (configured/unconfigured)
-
-6. **Professional UI**
-   - Clean, modern interface with Tailwind CSS
-   - Responsive design
-   - Contextual toolbars and controls
-   - Visual status indicators
-
-## 📁 Project Structure
-
-```
-app/
-├── components/
-│   ├── flow/
-│   │   ├── ComponentSidebar.tsx    # Draggable component library
-│   │   ├── CustomNode.tsx          # Custom React Flow node component
-│   │   └── FlowCanvas.tsx          # Main canvas with React Flow
-│   └── ui/
-│       └── button.tsx              # Reusable UI components
-├── component_json/                 # Component configuration files
-│   ├── WEB_SERVER.json
-│   ├── SECURITY COMPONENTS.json
-│   ├── USER DEVICES.json
-│   └── ... (other component files)
-├── types/
-│   └── index.ts                    # TypeScript interfaces
-├── utils/
-│   ├── componentRegistry.ts        # Component management system
-│   ├── architectureStorage.ts      # Storage and file operations
-│   ├── flowUtils.ts               # React Flow utilities
-│   └── cn.ts                      # CSS class utilities
-├── hooks/                          # Custom React hooks (reserved)
-├── store/                          # State management (reserved)
-├── ArchitectureBuilder.tsx         # Main application component
-├── page.tsx                       # Next.js page
-└── layout.tsx                     # App layout
+```bash
+cp .env.example .env.local      # then edit if your backend is not on localhost:8000
+npm install
+npm run dev                     # http://localhost:3000
 ```
 
-## 🛠️ How to Run
+The analysis features need the InsightX backend (FastAPI) running. Its location comes from
+`NEXT_PUBLIC_API_URL` (default `http://localhost:8000/api`). Without the backend the builder
+itself still works; each analysis screen shows an error instead of results. The app never
+substitutes made-up results for a failed backend call.
 
-1. **Navigate to the project directory:**
-   ```bash
-   cd client/src/my-next-app
-   ```
+## Configuration
 
-2. **Install dependencies:**
-   ```bash
-   npm install --legacy-peer-deps
-   ```
+| Variable | Required | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_API_URL` | no | Base URL of the analysis backend, including `/api`. Default `http://localhost:8000/api`. |
+| `MONGO_URI` | no | Enables server-side persistence (`/api/architectures`, `/api/attacks`, `/api/healing`). Without it those routes answer `503` and saves stay in the browser. |
+| `DB_NAME` | no | Database name to use with `MONGO_URI`. |
 
-3. **Start the development server:**
-   ```bash
-   npm run dev
-   ```
+`.env.local` is ignored by git. Never commit real connection strings.
 
-4. **Open your browser:**
-   Visit `http://localhost:3000`
+## Scripts
 
-## 🎯 Usage Instructions
+| Command | What it does |
+|---|---|
+| `npm run dev` | Development server |
+| `npm run build` / `npm start` | Production build and server |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | ESLint |
+| `npm test` | Unit tests (Vitest, no browser or database needed) |
+| `npm run test:e2e` | Browser smoke test in headless Chrome against a running dev server (see `scripts/e2e-smoke.mjs`) |
 
-### Creating an Architecture
+## What is in the UI
 
-1. **Add Components:**
-   - Browse the component sidebar on the left
-   - Expand categories to see available components
-   - Drag components onto the canvas
+- **Component library**: defined in `app/utils/componentRegistry.ts`; search, expand, drag onto the canvas.
+- **Canvas** (React Flow): drag to place, connect handles to link, click to select, `Delete`/`Backspace`
+  to remove the selection. Duplicate and self connections are refused.
+- **Properties panel**: per-component settings generated from the registry.
+- **Connection settings**: click a connection to configure type, encryption, type-specific details
+  and known weaknesses. Stored on the connection as `enhanced_config`.
+- **Templates**: six starter architectures (`app/utils/architectureTemplates.ts`).
+- **Save / Load / Export / Versions**: stored in the browser (localStorage); Export downloads JSON.
+  When `MONGO_URI` is set, Save also mirrors to MongoDB on a best-effort basis.
+- **Security Analysis, Heal Architecture (with PDF report), Cyber Attacks, VM Attack Sim,
+  AI Suggestion, Case Studies**: thin clients over the backend endpoints below.
 
-2. **Connect Components:**
-   - Click and drag from one component's connection point to another
-   - Connections are automatically validated
-   - Use different connection types in the properties panel
+## Backend endpoints used
 
-3. **Configure Components:**
-   - Click on any component to select it
-   - Use the properties panel on the right to configure
-   - Set component names, descriptions, and status
+All are `POST` under `NEXT_PUBLIC_API_URL`:
 
-4. **Save Your Work:**
-   - Use the "Save" button to store in localStorage
-   - Use "Export" to download as JSON file
-   - Work is automatically saved as you build
+| Path | Called from |
+|---|---|
+| `/analyze` | `app/components/SecurityDashboard.tsx` |
+| `/heal` | `app/components/healing/HealingModal.tsx` |
+| `/healing-report/pdf` | `app/utils/healingReport.ts` |
+| `/validate-attack`, `/correct-architecture` | `app/utils/agentService.ts` |
+| `/vm-attack-scenarios`, `/vm-attack-execute` | `app/components/VMAttackModal.tsx` |
+| `/generate-architecture` | `app/components/ai-suggestion/AISuggestionModal.tsx` |
+| `/analyze-case-studies` | `app/components/case-study/CaseStudyAnalysisModal.tsx` |
 
-### Keyboard Shortcuts
+The request helpers and error handling live in `app/config/api.ts`; the canvas-to-JSON
+conversions in `app/utils/architectureConversion.ts`.
 
-- **Delete/Backspace:** Delete selected component or connection
-- **Shift + Click:** Multi-select components
-- **Mouse Wheel:** Zoom in/out
-- **Mouse Drag:** Pan the canvas
+## Known limits
 
-## 🔧 Component System
-
-### Component Categories
-
-- **🛡️ Security Components:** Firewalls, WAF, SIEM, etc.
-- **🌐 Web Servers:** Application servers, web servers, APIs
-- **🔗 Network Components:** Routers, switches, load balancers
-- **💻 User Devices:** Workstations, mobile devices, IoT
-- **☁️ Cloud Services:** Cloud infrastructure components
-- **⚙️ Specialized Systems:** Custom and specialized components
-
-### Architecture Storage Format
-
-The application uses a standardized JSON format compatible with the reference `architecture.json`:
-
-```json
-{
-  "metadata": {
-    "company_name": "Company Name",
-    "architecture_type": "System Type",
-    "created_at": "2025-10-26T12:00:00Z",
-    "security_level": "medium"
-  },
-  "nodes": [...],
-  "connections": [...],
-  "network_zones": [...]
-}
-```
-
-## 🚀 Technical Implementation
-
-### Key Technologies
-- **React 19.2.0** - Latest React with modern features
-- **Next.js 16.0.0** - Full-stack React framework
-- **React Flow 11.11.4** - Advanced flow diagram library
-- **TypeScript** - Type-safe development
-- **Tailwind CSS** - Utility-first styling
-
-### Architecture Highlights
-- **Component Registry Pattern** - Centralized component management
-- **Type-Safe Data Flow** - Full TypeScript coverage
-- **Modular Design** - Reusable components and utilities
-- **Performance Optimized** - Efficient rendering and state management
-
-## 🎉 Success Metrics
-
-✅ **All 10 planned features completed**
-- ✅ Dependency management and setup
-- ✅ Clean folder structure organization
-- ✅ Comprehensive TypeScript interfaces
-- ✅ Component registry system
-- ✅ Drag-and-drop sidebar
-- ✅ React Flow canvas implementation
-- ✅ Node connection system
-- ✅ Architecture storage functionality
-- ✅ Component configuration interface
-- ✅ File export/import capabilities
-
-## 📝 Future Enhancements
-
-While all core requirements are met, potential future improvements could include:
-
-1. **Advanced Configuration Modals** - Detailed component configuration forms
-2. **Network Zone Visualization** - Visual network boundary indicators
-3. **Architecture Templates** - Pre-built architecture patterns
-4. **Collaboration Features** - Real-time multi-user editing
-5. **Architecture Validation** - Security and best practice checks
-6. **Import from Other Formats** - Support for various architecture file formats
-
-## 🐛 Known Limitations
-
-1. **Component JSON Import** - Currently uses static imports (easily fixable with dynamic loading)
-2. **Mobile Responsiveness** - Optimized for desktop use
-3. **Undo/Redo** - Not implemented (could be added with state history)
-
-The application is fully functional and ready for production use! 🎊
+- There is no sign-in: every visitor shares one user id for server-side persistence.
+- Loading reads from browser storage only; MongoDB is written to but not read back by the UI.
+- The MongoDB routes are covered by validation tests but have not been exercised against a live database.
