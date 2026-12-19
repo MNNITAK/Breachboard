@@ -4,7 +4,9 @@
  * Supports both localStorage and file system operations
  */
 
+import { useMemo } from 'react';
 import { Architecture, ArchitectureMetadata, CustomNode, CustomEdge } from '../types';
+import { assignZones, isZoneNode, networkZones, withZoneProperties, zoneNodesFromNetworkZones, zonesFirst } from './zones';
 
 /**
  * Local Storage Keys
@@ -49,24 +51,28 @@ export class ArchitectureStorage {
       description: metadata?.description || 'Architecture created with InsightX'
     };
 
-    // Convert nodes
-    const architectureNodes = nodes.map(node => ({
-      id: node.id,
-      type: node.data.type,
-      name: node.data.name,
-      properties: {
-        ...node.data.properties,
-        icon: node.data.icon,
-        description: node.data.description,
-        category: node.data.category,
-        configured: node.data.configured
-      },
-      position: {
-        x: node.position.x,
-        y: node.position.y,
-        zone: node.data.properties?.zone || 'default'
-      }
-    }));
+    // Convert nodes. Zone frames are stored in network_zones, not as components.
+    const zoneAssignments = assignZones(nodes);
+    const architectureNodes = nodes.filter(node => !isZoneNode(node)).map(node => {
+      const properties = withZoneProperties(node.data.properties, zoneAssignments.get(node.id));
+      return {
+        id: node.id,
+        type: node.data.type,
+        name: node.data.name,
+        properties: {
+          ...properties,
+          icon: node.data.icon,
+          description: node.data.description,
+          category: node.data.category,
+          configured: node.data.configured
+        },
+        position: {
+          x: node.position.x,
+          y: node.position.y,
+          zone: typeof properties.zone === 'string' ? properties.zone : 'default'
+        }
+      };
+    });
 
     // Convert edges with enhanced configurations
     const architectureConnections = edges.map(edge => ({
@@ -79,39 +85,14 @@ export class ArchitectureStorage {
       enhanced_config: edge.data?.enhanced_config || undefined
     }));
 
-    // Create default network zones
-    const networkZones = [
-      {
-        zone_id: 'public',
-        name: 'Public Zone',
-        trust_level: 'low' as const,
-        internet_facing: true
-      },
-      {
-        zone_id: 'dmz',
-        name: 'DMZ (Demilitarized Zone)',
-        trust_level: 'low' as const,
-        internet_facing: true
-      },
-      {
-        zone_id: 'internal',
-        name: 'Internal Network',
-        trust_level: 'high' as const,
-        internet_facing: false
-      },
-      {
-        zone_id: 'private',
-        name: 'Private Network',
-        trust_level: 'high' as const,
-        internet_facing: false
-      }
-    ];
+    // Zone frames drawn on the canvas, with their bounds and members
+    const networkZoneList = networkZones(nodes);
 
     return {
       metadata: architectureMetadata,
       nodes: architectureNodes,
       connections: architectureConnections,
-      network_zones: networkZones
+      network_zones: networkZoneList
     };
   }
 
@@ -123,23 +104,29 @@ export class ArchitectureStorage {
     edges: CustomEdge[];
   } {
     // Convert nodes
-    const nodes: CustomNode[] = architecture.nodes.map(node => ({
-      id: node.id,
-      type: 'custom',
-      position: { x: node.position.x, y: node.position.y },
-      data: {
+    const text = (value: unknown, fallback: string) =>
+      typeof value === 'string' && value ? value : fallback;
+
+    const nodes: CustomNode[] = architecture.nodes.map(node => {
+      // Display fields are stored alongside the user's properties on save; split them back out
+      const { icon, description, category, configured, ...properties } = node.properties;
+      return {
         id: node.id,
-        type: node.type,
-        component_type: node.type, // Map type to component_type
-        name: node.name,
-        icon: node.properties.icon || '📦',
-        description: node.properties.description || '',
-        category: node.properties.category || 'general',
-        properties: node.properties,
-        configurations: node.properties.configurations || {},
-        configured: node.properties.configured || false
-      }
-    }));
+        type: 'custom',
+        position: { x: node.position.x, y: node.position.y },
+        data: {
+          id: node.id,
+          type: node.type,
+          component_type: node.type,
+          name: node.name,
+          icon: text(icon, '📦'),
+          description: text(description, ''),
+          category: text(category, 'general'),
+          properties,
+          configured: configured === true
+        }
+      };
+    });
 
     // Convert edges with enhanced configurations
     const edges: CustomEdge[] = architecture.connections.map(connection => ({
@@ -156,7 +143,7 @@ export class ArchitectureStorage {
       }
     }));
 
-    return { nodes, edges };
+    return { nodes: zonesFirst([...zoneNodesFromNetworkZones(architecture.network_zones), ...nodes]), edges };
   }
 
   /**
@@ -175,10 +162,8 @@ export class ArchitectureStorage {
       // Update or add architecture
       architecturesData[architectureId] = architecture;
       
-      // Save to database as well
-      this.saveToDatabase(architecture, architectureId).catch(error => {
-        console.warn('Failed to save architecture to database:', error);
-      });
+      // Best effort: mirror to the database when persistence is configured
+      void this.saveToDatabase(architecture);
 
       // Save to localStorage
       localStorage.setItem(STORAGE_KEYS.ARCHITECTURES, JSON.stringify(architecturesData));
@@ -297,7 +282,7 @@ export class ArchitectureStorage {
           } else {
             reject(new Error('Invalid architecture file format'));
           }
-        } catch (error) {
+        } catch {
           reject(new Error('Failed to parse architecture file'));
         }
       };
@@ -407,58 +392,36 @@ export class ArchitectureStorage {
     localStorage.setItem(STORAGE_KEYS.ARCHITECTURE_LIST, JSON.stringify(list));
   }
 
-  private validateArchitecture(architecture: any): architecture is Architecture {
+  private validateArchitecture(architecture: unknown): architecture is Architecture {
+    if (!architecture || typeof architecture !== 'object') return false;
+    const candidate = architecture as Record<string, unknown>;
     return (
-      architecture &&
-      typeof architecture === 'object' &&
-      architecture.metadata &&
-      typeof architecture.metadata === 'object' &&
-      Array.isArray(architecture.nodes) &&
-      Array.isArray(architecture.connections) &&
-      Array.isArray(architecture.network_zones)
+      typeof candidate.metadata === 'object' &&
+      candidate.metadata !== null &&
+      Array.isArray(candidate.nodes) &&
+      Array.isArray(candidate.connections) &&
+      Array.isArray(candidate.network_zones)
     );
   }
 
   /**
-   * Save architecture to database via API
+   * Mirror a saved architecture to the optional database through the API.
+   * Resolves to false when persistence is off or the save fails; the browser
+   * copy is the source of truth either way.
    */
-  private async saveToDatabase(architecture: Architecture, architectureId: string): Promise<void> {
+  private async saveToDatabase(architecture: Architecture): Promise<boolean> {
     try {
-      console.log('🔍 Saving to database - Architecture data:', {
-        metadata: architecture.metadata,
-        nodesCount: architecture.nodes?.length || 0,
-        connectionsCount: architecture.connections?.length || 0,
-        networkZonesCount: architecture.network_zones?.length || 0,
-        fullArchitecture: architecture
-      });
-
       const response = await fetch('/api/architectures', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: 'sample_user_123',
           architecture_data: architecture,
-          trigger_info: {
-            trigger_type: 'manual_save',
-            notes: 'Saved from architecture builder'
-          }
+          trigger_info: { trigger_type: 'manual_save' }
         }),
       });
-
-        console.log("save response",response);
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(`HTTP error! status: ${response.status}, message: ${errorData.error}`);
-      }
-
-      const result = await response.json();
-
-      console.log('✅ Architecture saved to database:', result.data);
-    } catch (error) {
-      console.error('Failed to save architecture to database:', error);
-      throw error;
+      return response.ok;
+    } catch {
+      return false;
     }
   }
 }
@@ -474,23 +437,25 @@ export const getArchitectureStorage = (): ArchitectureStorage => {
  * Hook for React components to use architecture storage
  */
 export const useArchitectureStorage = () => {
-  const storage = ArchitectureStorage.getInstance();
-  
-  return {
-    save: (architecture: Architecture) => storage.saveToLocalStorage(architecture),
-    load: (id: string) => storage.loadFromLocalStorage(id),
-    list: () => storage.listSavedArchitectures(),
-    delete: (id: string) => storage.deleteArchitecture(id),
-    exportToFile: (architecture: Architecture, filename?: string) => 
-      storage.exportToFile(architecture, filename),
-    importFromFile: (file: File) => storage.importFromFile(file),
-    convertFlowToArchitecture: (nodes: CustomNode[], edges: CustomEdge[], metadata?: Partial<ArchitectureMetadata>) =>
-      storage.convertFlowToArchitecture(nodes, edges, metadata),
-    convertArchitectureToFlow: (architecture: Architecture) =>
-      storage.convertArchitectureToFlow(architecture),
-    autoSave: (nodes: CustomNode[], edges: CustomEdge[], metadata?: Partial<ArchitectureMetadata>) =>
-      storage.autoSave(nodes, edges, metadata),
-    loadAutoSave: () => storage.loadAutoSave(),
-    clearAutoSave: () => storage.clearAutoSave()
-  };
+  // Memoised so callers can list it as a hook dependency without re-running on every render
+  return useMemo(() => {
+    const storage = ArchitectureStorage.getInstance();
+    return {
+      save: (architecture: Architecture) => storage.saveToLocalStorage(architecture),
+      load: (id: string) => storage.loadFromLocalStorage(id),
+      list: () => storage.listSavedArchitectures(),
+      delete: (id: string) => storage.deleteArchitecture(id),
+      exportToFile: (architecture: Architecture, filename?: string) =>
+        storage.exportToFile(architecture, filename),
+      importFromFile: (file: File) => storage.importFromFile(file),
+      convertFlowToArchitecture: (nodes: CustomNode[], edges: CustomEdge[], metadata?: Partial<ArchitectureMetadata>) =>
+        storage.convertFlowToArchitecture(nodes, edges, metadata),
+      convertArchitectureToFlow: (architecture: Architecture) =>
+        storage.convertArchitectureToFlow(architecture),
+      autoSave: (nodes: CustomNode[], edges: CustomEdge[], metadata?: Partial<ArchitectureMetadata>) =>
+        storage.autoSave(nodes, edges, metadata),
+      loadAutoSave: () => storage.loadAutoSave(),
+      clearAutoSave: () => storage.clearAutoSave()
+    };
+  }, []);
 };

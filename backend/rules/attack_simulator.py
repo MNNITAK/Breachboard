@@ -10,6 +10,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from typing import Dict, Any, List, Tuple
 from dataclasses import dataclass
+from matching import matches_any
 from security_scanner import RuleBasedSecurityScanner
 
 @dataclass
@@ -58,6 +59,7 @@ class AttackValidationResult:
     compliance_violations: List[str] = None  # Violated compliance standards
     # Threat intelligence
     known_exploits: bool = False
+    modelled: bool = True  # False when the attack has no rule model
     exploit_availability: str = "PUBLIC"  # PRIVATE, PUBLIC, NONE
     actively_exploited: bool = False
     attack_frequency: str = "COMMON"  # RARE, UNCOMMON, COMMON, VERY_COMMON
@@ -250,34 +252,89 @@ class RuleBasedAttackSimulator:
                 "blocked_by": ["resource_monitoring", "edr", "network_segmentation"],
                 "mitre_technique": "T1496",
                 "severity_base": "MEDIUM"
+            },
+            "Port Scanning": {
+                "required_owasp": ["A05"],  # Security Misconfiguration
+                "required_components": ["server", "web_server", "database", "network"],
+                "blocked_by": ["firewall", "ids_ips", "network_segmentation"],
+                "mitre_technique": "T1046",
+                "severity_base": "LOW"
+            },
+            "Malware C2 Communication": {
+                "required_owasp": ["A09"],  # Logging and Monitoring Failures
+                "required_components": ["server", "device", "application"],
+                "blocked_by": ["egress_filtering", "ids_ips", "dns_filtering", "edr"],
+                "mitre_technique": "T1071",
+                "severity_base": "HIGH"
+            },
+            "Lateral Movement": {
+                "required_owasp": ["A01", "A04"],  # Access Control + Insecure Design
+                "required_components": ["server", "database", "internal_network"],
+                "blocked_by": ["network_segmentation", "pam", "ids_ips", "mfa"],
+                "mitre_technique": "T1021",
+                "severity_base": "HIGH"
+            },
+            "DNS Tunneling": {
+                "required_owasp": ["A09"],  # Logging and Monitoring Failures
+                "required_components": ["dns", "server", "network"],
+                "blocked_by": ["dns_filtering", "egress_filtering", "ids_ips"],
+                "mitre_technique": "T1071.004",
+                "severity_base": "MEDIUM"
+            },
+            "Cloud Account Hijacking": {
+                "required_owasp": ["A07"],  # Authentication Failures
+                "required_components": ["cloud", "storage"],
+                "blocked_by": ["mfa", "cspm", "rbac", "credential_monitoring"],
+                "mitre_technique": "T1078.004",
+                "severity_base": "CRITICAL"
             }
         }
     
-    def validate_attack(self, attack_name: str, architecture: Dict[str, Any]) -> AttackValidationResult:
+    # Names used by the UI attack catalog (at.json) that differ from the keys above.
+    ATTACK_ALIASES = {
+        "brute force authentication": "Brute Force Attack",
+        "distributed denial of service (ddos)": "DDoS Attack",
+        "phishing attack": "Phishing",
+        "ransomware attack": "Ransomware",
+        "man-in-the-middle (mitm)": "Man-in-the-Middle (MITM)",
+    }
+
+    def resolve_attack_name(self, attack_name: str) -> str:
+        """Map a UI attack name onto a catalog key (case-insensitive). Returns '' if unknown."""
+        wanted = (attack_name or "").strip().lower()
+        for key in self.attack_catalog:
+            if key.lower() == wanted:
+                return key
+        return self.ATTACK_ALIASES.get(wanted, "")
+
+    def validate_attack(self, attack_name: str, architecture: Dict[str, Any], assessment=None) -> AttackValidationResult:
         """
-        Validate if a specific attack can succeed on the architecture
-        Returns detailed validation result with reasoning
+        Validate if a specific attack can succeed on the architecture.
+        Pass an existing assessment to avoid scanning the architecture twice.
         """
         
         # Get attack definition
-        attack_def = self.attack_catalog.get(attack_name)
+        catalog_key = self.resolve_attack_name(attack_name)
+        attack_def = self.attack_catalog.get(catalog_key)
         if not attack_def:
             # Unknown attack - assume possible for safety
             return AttackValidationResult(
                 attack_id=attack_name.replace(" ", "_").lower(),
                 attack_name=attack_name,
-                is_possible=True,
-                confidence=0.5,
-                reasons=["Unknown attack type - cannot validate"],
-                vulnerable_components=["unknown"],
-                attack_path=["Unknown attack vector"],
+                is_possible=False,
+                confidence=0.0,
+                reasons=["This attack has no rule model, so it cannot be validated against the architecture"],
+                vulnerable_components=[],
+                attack_path=[],
                 required_vulnerabilities=[],
                 found_vulnerabilities=[],
-                severity="MEDIUM"
+                severity="MEDIUM",
+                modelled=False
             )
         
-        # Analyze architecture
-        assessment = self.scanner.scan_architecture(architecture)
+        # Analyze architecture (reuse the caller's assessment when given)
+        if assessment is None:
+            assessment = self.scanner.scan_architecture(architecture)
         
         nodes = architecture.get('nodes', [])
         connections = architecture.get('connections', [])
@@ -291,6 +348,10 @@ class RuleBasedAttackSimulator:
         vulnerable_components = self._identify_vulnerable_components(
             attack_def, nodes, connections
         )
+
+        blocking = attack_def.get("blocked_by", [])
+        present_controls = [c for c in blocking if any(self._component_matches(n, c) for n in nodes)]
+        missing_controls = [c for c in blocking if c not in present_controls]
         
         return AttackValidationResult(
             attack_id=attack_name.replace(" ", "_").lower(),
@@ -302,7 +363,11 @@ class RuleBasedAttackSimulator:
             attack_path=attack_path,
             required_vulnerabilities=attack_def.get("required_owasp", []),
             found_vulnerabilities=vulnerabilities,
-            severity=attack_def.get("severity_base", "MEDIUM")
+            severity=attack_def.get("severity_base", "MEDIUM"),
+            mitre_techniques=[attack_def["mitre_technique"]] if attack_def.get("mitre_technique") else [],
+            blocking_controls=present_controls,
+            missing_controls=missing_controls,
+            recommended_controls=missing_controls
         )
     
     def _evaluate_attack_feasibility(self, 
@@ -380,7 +445,7 @@ class RuleBasedAttackSimulator:
         
         if controls_present:
             # Controls present - attack may be blocked
-            confidence *= 0.5  # Reduce confidence by half
+            confidence = min(confidence, 1.0) * 0.5  # Reduce confidence by half
             if len(controls_present) >= len(blocking_controls) * 0.7:
                 # Most controls present - attack very difficult
                 reasons.append(f"⚠️ {len(controls_present)}/{len(blocking_controls)} security controls present")
@@ -394,6 +459,7 @@ class RuleBasedAttackSimulator:
             attack_path.append("No security controls blocking attack")
         
         # Final determination
+        confidence = min(confidence, 1.0)
         is_possible = confidence >= 0.5
         
         if is_possible:
@@ -401,43 +467,67 @@ class RuleBasedAttackSimulator:
         
         return is_possible, confidence, reasons, vulnerabilities_found, attack_path
     
+    # Other words a control or component may go by in a diagram.
+    SYNONYMS = {
+        'database': ['db', 'postgres', 'mysql', 'mongo', 'redis', 'sql', 'nosql', 'dynamodb'],
+        'waf': ['web application firewall', 'cloudflare', 'modsecurity'],
+        'load_balancer': ['lb', 'alb', 'elb', 'nlb', 'haproxy'],
+        'authentication': ['auth', 'identity', 'oauth', 'oidc', 'saml', 'sso', 'login'],
+        'login': ['auth', 'authentication', 'identity', 'sso'],
+        'authorization': ['auth', 'rbac', 'iam', 'identity'],
+        'mfa': ['multi factor', '2fa', 'totp', 'authenticator'],
+        'rate_limiter': ['throttle', 'rate limit', 'api gateway'],
+        'api': ['rest', 'graphql', 'api gateway', 'microservice'],
+        'application': ['app', 'app server', 'web server', 'api', 'microservice'],
+        'web_server': ['apache', 'nginx', 'iis', 'tomcat', 'web'],
+        'server': ['web server', 'app server', 'compute', 'vm', 'instance'],
+        'compute': ['server', 'vm', 'instance', 'container', 'kubernetes'],
+        'ids_ips': ['intrusion', 'snort', 'suricata', 'ids', 'ips'],
+        'siem': ['splunk', 'elk', 'sentinel', 'security monitoring'],
+        'monitoring': ['siem', 'monitor', 'logging'],
+        'network_monitoring': ['ids', 'ips', 'intrusion', 'ndr', 'siem'],
+        'backup_system': ['backup', 'snapshot', 'recovery'],
+        'dlp': ['data loss prevention', 'data protection'],
+        'container': ['docker', 'pod', 'kubernetes', 'k8s'],
+        'cloud': ['aws', 'azure', 'gcp', 's3', 'blob'],
+        'storage': ['s3', 'blob', 'file storage', 'object storage', 'nas', 'san'],
+        'file_storage': ['storage', 's3', 'blob', 'nas', 'file server'],
+        'encryption': ['kms', 'vault', 'hsm', 'key management'],
+        'tls': ['ssl', 'https', 'certificate'],
+        'vpn': ['vpn gateway', 'ipsec'],
+        'email': ['mail', 'smtp', 'exchange'],
+        'email_security': ['email gateway', 'mail gateway', 'anti phishing'],
+        'edr': ['endpoint detection', 'endpoint protection', 'xdr'],
+        'antivirus': ['anti malware', 'endpoint protection'],
+        'iot': ['sensor', 'device', 'iot gateway'],
+        'device': ['iot', 'sensor', 'mobile', 'workstation'],
+        'dns': ['dns server', 'route53'],
+        'network': ['router', 'switch', 'gateway', 'firewall'],
+        'internal_network': ['internal', 'intranet', 'workstation', 'active directory'],
+        'ci_cd': ['ci', 'cd', 'jenkins', 'gitlab', 'pipeline', 'build'],
+        'build_pipeline': ['pipeline', 'jenkins', 'ci', 'build'],
+        'pam': ['privileged access', 'bastion'],
+        'privileged_access_management': ['pam', 'privileged access', 'bastion'],
+        'rbac': ['iam', 'role based', 'authorization'],
+        'cdn': ['cloudfront', 'akamai', 'content delivery'],
+        'ddos_protection': ['ddos', 'shield', 'cdn'],
+        'network_segmentation': ['segmentation', 'vlan', 'dmz', 'micro segmentation'],
+    }
+
     def _component_matches(self, node: Dict, component_keyword: str) -> bool:
-        """Check if node matches component keyword"""
-        name = node.get('name', '').lower()
-        comp_type = node.get('properties', {}).get('component_type', '').lower()
-        node_type = node.get('type', '').lower()
-        
+        """Check if a node is (or provides) the named component or control."""
+        props = node.get('properties') or {}
+        declared = props.get('security_controls') or []
+        fields = (
+            node.get('name', ''),
+            props.get('component_type', ''),
+            node.get('type', ''),
+            props.get('control', ''),
+            ' | '.join(str(c) for c in declared) if isinstance(declared, list) else '',
+        )
         keyword = component_keyword.lower()
-        
-        return (keyword in name or 
-                keyword in comp_type or 
-                keyword in node_type or
-                self._fuzzy_match(keyword, name) or
-                self._fuzzy_match(keyword, comp_type))
-    
-    def _fuzzy_match(self, keyword: str, text: str) -> bool:
-        """Fuzzy matching for component detection"""
-        mappings = {
-            'database': ['db', 'postgres', 'mysql', 'mongo', 'redis', 'sql'],
-            'waf': ['web_application_firewall', 'cloudflare', 'aws_waf'],
-            'load_balancer': ['lb', 'alb', 'elb', 'nlb', 'haproxy'],
-            'authentication': ['auth', 'identity', 'oauth', 'oidc', 'saml', 'sso'],
-            'mfa': ['multi_factor', '2fa', 'totp', 'authenticator'],
-            'rate_limiter': ['throttle', 'rate_limit'],
-            'api': ['rest', 'graphql', 'api_gateway'],
-            'web_server': ['apache', 'nginx', 'iis', 'tomcat'],
-            'ids_ips': ['intrusion', 'snort', 'suricata'],
-            'siem': ['splunk', 'elk', 'sentinel', 'security_monitoring'],
-            'backup_system': ['backup', 'snapshot', 'recovery'],
-            'dlp': ['data_loss_prevention', 'data_protection'],
-            'container': ['docker', 'pod', 'kubernetes', 'k8s'],
-            'cloud': ['aws', 'azure', 'gcp', 's3', 'blob'],
-            'encryption': ['kms', 'vault', 'hsm', 'key_management']
-        }
-        
-        synonyms = mappings.get(keyword, [])
-        return any(syn in text for syn in synonyms)
-    
+        return matches_any(fields, [keyword] + self.SYNONYMS.get(keyword, []))
+
     def _identify_vulnerable_components(self,
                                        attack_def: Dict,
                                        nodes: List[Dict],

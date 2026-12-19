@@ -1,0 +1,10 @@
+.env
+.env.*
+tests/
+__pycache__/
+*.pyc
+Dockerfile
+requirements-dev.txt
+requirements-llm.txt
+pytest.ini
+api/security_agent.py

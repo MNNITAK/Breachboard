@@ -1,38 +1,32 @@
 /**
  * API Route: Health Check
- * Tests database connectivity and provides system status
+ * Reports whether the app is up and whether optional database persistence works.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { connectToDatabase, healthCheck } from '../../../lib/dbConnection';
+import { NextResponse } from 'next/server';
+import { healthCheck } from '../../../lib/dbConnection';
+
+export const dynamic = 'force-dynamic';
 
 /**
- * GET /api/health - Check database and system health
+ * GET /api/health
+ * 200 when the app is usable (database healthy, or simply not configured).
+ * 503 when a database is configured but cannot be reached.
  */
-export async function GET(request: NextRequest) {
-  try {
-    const health = await healthCheck();
-    
-    return NextResponse.json({
-      status: 'ok',
+export async function GET() {
+  const database = await healthCheck();
+  const degraded = database.status === 'unhealthy';
+
+  return NextResponse.json(
+    {
+      status: degraded ? 'degraded' : 'ok',
       timestamp: new Date().toISOString(),
-      database: health,
+      database,
       environment: {
         node_env: process.env.NODE_ENV || 'development',
-        has_mongo_uri: !!process.env.MONGO_URI
-      }
-    });
-    
-  } catch (error) {
-    console.error('Health check failed:', error);
-    return NextResponse.json(
-      { 
-        status: 'error',
-        timestamp: new Date().toISOString(),
-        error: error instanceof Error ? error.message : 'Unknown error',
-        database: { status: 'unhealthy' }
+        has_mongo_uri: Boolean(process.env.MONGO_URI),
       },
-      { status: 500 }
-    );
-  }
+    },
+    { status: degraded ? 503 : 200 }
+  );
 }

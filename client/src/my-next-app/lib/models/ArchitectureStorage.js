@@ -4,7 +4,7 @@
  * Based on localStorage structure: insightx_architectures, insightx_architecture_list
  */
 
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 // Network Zone Schema
 const NetworkZoneSchema = new mongoose.Schema({
@@ -24,6 +24,7 @@ const ArchitectureNodeSchema = new mongoose.Schema({
   id: { type: String, required: true },
   type: { type: String, required: true },
   name: { type: String, required: true },
+  category: { type: String },
   properties: { type: mongoose.Schema.Types.Mixed, default: {} },
   position: {
     x: { type: Number, required: true },
@@ -38,7 +39,9 @@ const ArchitectureConnectionSchema = new mongoose.Schema({
   source: { type: String, required: true },
   target: { type: String, required: true },
   type: { type: String, required: true },
-  properties: { type: mongoose.Schema.Types.Mixed, default: {} }
+  properties: { type: mongoose.Schema.Types.Mixed, default: {} },
+  // Detailed connection settings from the Enhanced Connection modal
+  enhanced_config: { type: mongoose.Schema.Types.Mixed }
 });
 
 // Version Schema - Each version contains a complete architecture snapshot
@@ -224,7 +227,8 @@ ArchitectureStorageSchema.pre('save', function(next) {
   next();
 });
 
-module.exports = mongoose.model('ArchitectureStorage', ArchitectureStorageSchema);
+// Reuse the compiled model across dev hot reloads instead of redefining it
+export default mongoose.models.ArchitectureStorage || mongoose.model('ArchitectureStorage', ArchitectureStorageSchema);
 
 /*
 Example Usage:

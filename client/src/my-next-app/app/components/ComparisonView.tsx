@@ -5,11 +5,30 @@
 
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Node, Edge } from 'reactflow';
+import {
+  ArrowRight,
+  Check,
+  CircleCheck,
+  GitCompare,
+  Link2,
+  ListChecks,
+  PencilLine,
+  Plus,
+  ShieldCheck,
+  ShieldOff,
+  type LucideIcon,
+} from 'lucide-react';
 import { FlowCanvasWrapper } from './flow/FlowCanvas';
 import { CustomNodeData, CustomEdgeData } from '../types';
 import { SuggestedArchitecture } from '../types/attack';
+import { backendArchitectureToFlow } from '../utils/architectureConversion';
+import { componentIcon, categoryColor, typeLabel } from '../utils/componentVisuals';
+import { cn } from '../utils/cn';
+import { Modal } from './ui/modal';
+import { Button } from './ui/button';
+import { Badge } from './ui/badge';
 
 interface ComparisonViewProps {
   isOpen: boolean;
@@ -21,6 +40,8 @@ interface ComparisonViewProps {
   onReject: () => void;
 }
 
+type Tab = 'comparison' | 'changes' | 'recommendations';
+
 export const ComparisonView: React.FC<ComparisonViewProps> = ({
   isOpen,
   onClose,
@@ -30,349 +51,320 @@ export const ComparisonView: React.FC<ComparisonViewProps> = ({
   onAccept,
   onReject,
 }) => {
-  const [selectedTab, setSelectedTab] = useState<'comparison' | 'changes' | 'recommendations'>('comparison');
+  const [selectedTab, setSelectedTab] = useState<Tab>('comparison');
+
+  // Convert suggested architecture to React Flow format
+  const { nodes: correctedNodes, edges: correctedEdges } = useMemo(
+    () =>
+      backendArchitectureToFlow(
+        suggestedArchitecture.new_architecture.components,
+        suggestedArchitecture.new_architecture.connections
+      ),
+    [suggestedArchitecture]
+  );
+
+  /** Node id -> component name and type, across both architectures. */
+  const componentInfo = useMemo(() => {
+    const info = new Map<string, { name: string; type?: string; category?: string }>();
+    for (const node of [...correctedNodes, ...originalNodes]) {
+      const name = node.data?.name?.trim();
+      if (name) {
+        info.set(node.id, {
+          name,
+          type: node.data.component_type || node.data.type,
+          category: node.data.category,
+        });
+      }
+    }
+    for (const added of suggestedArchitecture.change_summary?.added_components ?? []) {
+      if (added.id && added.label && !info.has(added.id)) info.set(added.id, { name: added.label, type: added.type });
+    }
+    return info;
+  }, [correctedNodes, originalNodes, suggestedArchitecture]);
 
   if (!isOpen) return null;
 
-  // Convert suggested architecture to React Flow format
-  const correctedNodes: Node<CustomNodeData>[] = suggestedArchitecture.new_architecture.components.map((comp: any, index) => {
-    // Get component icon based on type
-    const getComponentIcon = (type: string): string => {
-      const icons: Record<string, string> = {
-        waf: '🛡️', firewall: '🔥', ids_ips: '🚨', vpn_gateway: '🔐',
-        load_balancer: '⚖️', web_server: '🌐', database: '🗄️', siem: '🔍',
-        user_device: '💻', application_server: '💼', api_gateway: '🚪',
-        cache_server: '📦', file_storage: '📁', backup_server: '💿'
-      };
-      return icons[type] || '🔧';
-    };
+  const summary = suggestedArchitecture.change_summary;
+  const added = summary?.added_components ?? [];
+  const modified = summary?.modified_components ?? [];
+  const connections = summary?.added_connections ?? [];
+  const improvements = (summary?.security_improvements ?? []).filter(Boolean);
+  const mitigated = (summary?.mitigated_vulnerabilities ?? []).filter(Boolean);
+  const totalChanges =
+    typeof summary?.total_changes === 'number' && Number.isFinite(summary.total_changes)
+      ? summary.total_changes
+      : added.length + modified.length + connections.length;
+  const mitigation = suggestedArchitecture.attack_mitigation;
+  const techniques = (mitigation?.mitigation_techniques ?? [])
+    .map((technique) => (typeof technique === 'string' ? technique : technique?.action ?? ''))
+    .filter(Boolean);
 
-    return {
-      id: comp.id || `node-${index}`,
-      type: 'custom',
-      position: comp.position || { x: (index % 3) * 250 + 100, y: Math.floor(index / 3) * 150 + 100 },
-      data: {
-        id: comp.id || `node-${index}`,
-        type: comp.type || 'server',
-        component_type: comp.type || comp.component_type || 'server',
-        name: comp.name || comp.label || comp.component_type || `${comp.type || 'Server'} ${index + 1}`,
-        icon: getComponentIcon(comp.type || comp.component_type || 'server'),
-        description: comp.description || `Secured ${comp.type || 'component'}`,
-        category: comp.category || 'security',
-        properties: comp.properties || {},
-        configured: true
-      } as CustomNodeData,
-    };
-  });
+  const nameOf = (id: string) => componentInfo.get(id)?.name ?? id;
 
-  const correctedEdges: Edge<CustomEdgeData>[] = suggestedArchitecture.new_architecture.connections.map((conn: any, index) => ({
-    id: conn.id || `edge-${index}`,
-    source: conn.source,
-    target: conn.target,
-    type: 'default',
-    animated: true,
-    style: {
-      stroke: 'url(#edge-gradient)',
-      strokeWidth: 2
-    },
-    data: {
-      id: conn.id || `edge-${index}`,
-      type: conn.type || 'network',
-      properties: conn.properties || {}
-    } as CustomEdgeData,
-  }));
-
-  const changeSummary = suggestedArchitecture.change_summary;
+  const tabs: Array<{ id: Tab; label: string; count?: number }> = [
+    { id: 'comparison', label: 'Side-by-side' },
+    { id: 'changes', label: 'Changes', count: totalChanges },
+    { id: 'recommendations', label: 'Security improvements', count: improvements.length },
+  ];
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-gray-900 border border-gray-700 rounded-xl shadow-2xl w-full h-full max-w-[95vw] max-h-[95vh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-700 bg-gradient-to-r from-blue-900/20 to-purple-900/20">
-          <div>
-            <h2 className="text-2xl font-bold text-white flex items-center gap-3">
-              <span className="text-3xl">🔄</span>
-              Architecture Comparison
-            </h2>
-            <p className="text-gray-400 text-sm mt-1">
-              Review the security improvements suggested for your architecture
-            </p>
+    <Modal
+      onClose={onClose}
+      icon={GitCompare}
+      tone="accent"
+      size="full"
+      title="Architecture Comparison"
+      description="Review the security improvements suggested for your architecture"
+      padded={selectedTab !== 'comparison'}
+      subheader={
+        <div role="tablist" aria-label="Comparison views" className="flex gap-1 px-6">
+          {tabs.map((tab) => {
+            const active = selectedTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSelectedTab(tab.id)}
+                className={cn(
+                  'relative flex h-10 items-center gap-2 px-3 text-[13px] font-medium transition-colors',
+                  active ? 'text-zinc-50' : 'text-zinc-400 hover:text-zinc-100'
+                )}
+              >
+                {tab.label}
+                {tab.count !== undefined && <Badge tone="neutral" className="tabular-nums">{tab.count}</Badge>}
+                {active && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-indigo-400" />}
+              </button>
+            );
+          })}
+        </div>
+      }
+      footer={
+        <>
+          <div className="mr-auto text-[13px] tabular-nums text-zinc-500">
+            {totalChanges} {totalChanges === 1 ? 'change' : 'changes'} · {improvements.length}{' '}
+            {improvements.length === 1 ? 'improvement' : 'improvements'}
           </div>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white transition-colors text-2xl w-10 h-10 flex items-center justify-center rounded-lg hover:bg-gray-800"
+          <Button variant="secondary" onClick={onReject}>
+            Keep Original
+          </Button>
+          <Button variant="primary" onClick={onAccept}>
+            <Check className="h-4 w-4" />
+            Accept Improved Architecture
+          </Button>
+        </>
+      }
+    >
+      {selectedTab === 'comparison' && (
+        <div className="grid h-full min-h-[420px] grid-cols-1 divide-y divide-line md:grid-cols-2 md:divide-x md:divide-y-0">
+          <CanvasPane
+            dot="bg-red-400"
+            title="Original architecture"
+            subtitle={`${originalNodes.length} components · current state`}
           >
-            ✕
-          </button>
+            <FlowCanvasWrapper nodes={originalNodes} edges={originalEdges} deleteEnabled={false} />
+          </CanvasPane>
+          <CanvasPane
+            dot="bg-emerald-400"
+            title="Improved architecture"
+            subtitle={
+              added.length > 0
+                ? `${correctedNodes.length} components · ${added.length} added`
+                : `${correctedNodes.length} components`
+            }
+          >
+            <FlowCanvasWrapper nodes={correctedNodes} edges={correctedEdges} deleteEnabled={false} />
+          </CanvasPane>
         </div>
+      )}
 
-        {/* Tabs */}
-        <div className="flex border-b border-gray-700 bg-gray-800/50">
-          <button
-            onClick={() => setSelectedTab('comparison')}
-            className={`px-6 py-3 font-medium transition-colors ${
-              selectedTab === 'comparison'
-                ? 'text-white border-b-2 border-blue-500 bg-gray-800'
-                : 'text-gray-400 hover:text-white hover:bg-gray-800/50'
-            }`}
-          >
-            Side-by-Side Comparison
-          </button>
-          <button
-            onClick={() => setSelectedTab('changes')}
-            className={`px-6 py-3 font-medium transition-colors ${
-              selectedTab === 'changes'
-                ? 'text-white border-b-2 border-blue-500 bg-gray-800'
-                : 'text-gray-400 hover:text-white hover:bg-gray-800/50'
-            }`}
-          >
-            Changes Summary ({changeSummary.total_changes})
-          </button>
-          <button
-            onClick={() => setSelectedTab('recommendations')}
-            className={`px-6 py-3 font-medium transition-colors ${
-              selectedTab === 'recommendations'
-                ? 'text-white border-b-2 border-blue-500 bg-gray-800'
-                : 'text-gray-400 hover:text-white hover:bg-gray-800/50'
-            }`}
-          >
-            Security Improvements
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-hidden">
-          {selectedTab === 'comparison' && (
-            <div className="h-full grid grid-cols-2 gap-0 divide-x divide-gray-700">
-              {/* Original Architecture */}
-              <div className="flex flex-col">
-                <div className="p-4 bg-red-900/20 border-b border-gray-700">
-                  <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                    <span className="text-red-400">📍</span>
-                    Original Architecture
-                  </h3>
-                  <p className="text-sm text-gray-400 mt-1">Current vulnerable state</p>
-                </div>
-                <div className="flex-1 relative bg-gray-800/30">
-                  <FlowCanvasWrapper
-                    nodes={originalNodes}
-                    edges={originalEdges}
-                    onNodeSelect={() => {}}
-                    onEdgeSelect={() => {}}
-                    onArchitectureChange={() => {}}
-                    updateNodeRef={{ current: null }}
-                    updateEdgeRef={{ current: null }}
-                  />
-                </div>
-              </div>
-
-              {/* Corrected Architecture */}
-              <div className="flex flex-col">
-                <div className="p-4 bg-green-900/20 border-b border-gray-700">
-                  <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                    <span className="text-green-400">✅</span>
-                    Improved Architecture
-                  </h3>
-                  <p className="text-sm text-gray-400 mt-1">
-                    Secured with {changeSummary.added_components.length} new security components
-                  </p>
-                </div>
-                <div className="flex-1 relative bg-gray-800/30">
-                  <FlowCanvasWrapper
-                    nodes={correctedNodes}
-                    edges={correctedEdges}
-                    onNodeSelect={() => {}}
-                    onEdgeSelect={() => {}}
-                    onArchitectureChange={() => {}}
-                    updateNodeRef={{ current: null }}
-                    updateEdgeRef={{ current: null }}
-                  />
-                </div>
-              </div>
-            </div>
+      {selectedTab === 'changes' && (
+        <div className="mx-auto max-w-4xl space-y-7">
+          {added.length === 0 && modified.length === 0 && connections.length === 0 && (
+            <EmptyState icon={ListChecks} title="No structural changes" hint="The suggestion does not add or modify components." />
           )}
 
-          {selectedTab === 'changes' && (
-            <div className="h-full overflow-y-auto p-6 space-y-6">
-              {/* Added Components */}
-              {changeSummary.added_components.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-lg font-bold text-green-400 flex items-center gap-2">
-                    <span>➕</span>
-                    Added Components ({changeSummary.added_components.length})
-                  </h3>
-                  <div className="space-y-2">
-                    {changeSummary.added_components.map((component, index) => (
-                      <div
-                        key={index}
-                        className="p-4 bg-green-900/10 border border-green-700/30 rounded-lg"
-                      >
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <div className="font-medium text-white">
-                              {component.label || component.type}
-                            </div>
-                            <div className="text-sm text-gray-400 mt-1">{component.reason}</div>
-                          </div>
-                          <span className="px-2 py-1 bg-green-600 text-white text-xs rounded">
-                            {component.type}
-                          </span>
-                        </div>
+          {added.length > 0 && (
+            <Section icon={Plus} iconClass="text-emerald-300" title="Added components" count={added.length}>
+              {added.map((component, index) => {
+                const info = componentInfo.get(component.id);
+                const Icon = componentIcon(component.type ?? info?.type, info?.category);
+                const color = categoryColor(info?.category);
+                return (
+                  <div key={component.id || index} className="flex items-start gap-3 rounded-xl border border-line bg-surface-2 p-4">
+                    <div className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1', color.tile, color.text)}>
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[13px] font-medium text-zinc-100">
+                          {component.label || info?.name || (component.type ? typeLabel(component.type) : component.id)}
+                        </span>
+                        {component.type && <Badge tone="success">{typeLabel(component.type)}</Badge>}
                       </div>
-                    ))}
+                      {component.reason && <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">{component.reason}</p>}
+                    </div>
                   </div>
-                </div>
-              )}
-
-              {/* Modified Components */}
-              {changeSummary.modified_components.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-lg font-bold text-yellow-400 flex items-center gap-2">
-                    <span>🔄</span>
-                    Modified Components ({changeSummary.modified_components.length})
-                  </h3>
-                  <div className="space-y-2">
-                    {changeSummary.modified_components.map((component, index) => (
-                      <div
-                        key={index}
-                        className="p-4 bg-yellow-900/10 border border-yellow-700/30 rounded-lg"
-                      >
-                        <div className="font-medium text-white mb-2">{component.id}</div>
-                        <ul className="text-sm text-gray-400 space-y-1 list-disc list-inside">
-                          {component.changes.map((change, idx) => (
-                            <li key={idx}>{change}</li>
-                          ))}
-                        </ul>
-                        <div className="text-xs text-yellow-400 mt-2">{component.reason}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Added Connections */}
-              {changeSummary.added_connections.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-lg font-bold text-blue-400 flex items-center gap-2">
-                    <span>🔗</span>
-                    New Connections ({changeSummary.added_connections.length})
-                  </h3>
-                  <div className="space-y-2">
-                    {changeSummary.added_connections.map((connection, index) => (
-                      <div
-                        key={index}
-                        className="p-4 bg-blue-900/10 border border-blue-700/30 rounded-lg flex items-center justify-between"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="text-white font-mono">{connection.source}</span>
-                          <span className="text-blue-400">→</span>
-                          <span className="text-white font-mono">{connection.target}</span>
-                        </div>
-                        <span className="text-sm text-gray-400">{connection.reason}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+                );
+              })}
+            </Section>
           )}
 
-          {selectedTab === 'recommendations' && (
-            <div className="h-full overflow-y-auto p-6 space-y-6">
-              {/* Security Improvements */}
-              <div className="space-y-3">
-                <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                  <span>🛡️</span>
-                  Security Improvements
-                </h3>
-                <div className="grid gap-3">
-                  {changeSummary.security_improvements.map((improvement, index) => (
-                    <div
-                      key={index}
-                      className="p-4 bg-blue-900/10 border border-blue-700/30 rounded-lg flex items-start gap-3"
-                    >
-                      <span className="text-blue-400 text-xl flex-shrink-0">✓</span>
-                      <span className="text-gray-300">{improvement}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Mitigated Vulnerabilities */}
-              <div className="space-y-3">
-                <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                  <span>🎯</span>
-                  Mitigated Vulnerabilities
-                </h3>
-                <div className="grid gap-3">
-                  {changeSummary.mitigated_vulnerabilities.map((vulnerability, index) => (
-                    <div
-                      key={index}
-                      className="p-4 bg-green-900/10 border border-green-700/30 rounded-lg flex items-start gap-3"
-                    >
-                      <span className="text-green-400 text-xl flex-shrink-0">🔒</span>
-                      <span className="text-gray-300">{vulnerability}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Attack Mitigation */}
-              <div className="p-6 bg-purple-900/10 border border-purple-700/30 rounded-lg">
-                <h3 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-                  <span>⚡</span>
-                  Attack Mitigation: {suggestedArchitecture.attack_mitigation.attack_name}
-                </h3>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-gray-400">Status:</span>
-                    <span className={`px-3 py-1 rounded text-sm font-medium ${
-                      suggestedArchitecture.attack_mitigation.prevented
-                        ? 'bg-green-600 text-white'
-                        : 'bg-red-600 text-white'
-                    }`}>
-                      {suggestedArchitecture.attack_mitigation.prevented ? 'Prevented' : 'Not Fully Mitigated'}
-                    </span>
-                  </div>
-                  <div className="mt-4">
-                    <div className="text-sm text-gray-400 mb-2">Mitigation Techniques:</div>
-                    <div className="space-y-2">
-                      {suggestedArchitecture.attack_mitigation.mitigation_techniques.map((technique: any, index) => (
-                        <div key={index} className="text-sm text-gray-300 flex items-start gap-2">
-                          <span className="text-purple-400">•</span>
-                          <span>{typeof technique === 'string' ? technique : technique.action}</span>
-                        </div>
+          {modified.length > 0 && (
+            <Section icon={PencilLine} iconClass="text-amber-300" title="Modified components" count={modified.length}>
+              {modified.map((component, index) => (
+                <div key={component.id || index} className="rounded-xl border border-line bg-surface-2 p-4">
+                  <div className="text-[13px] font-medium text-zinc-100">{nameOf(component.id)}</div>
+                  {(component.changes ?? []).length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {component.changes.map((change, idx) => (
+                        <li key={idx} className="flex gap-2 text-[13px] text-zinc-300">
+                          <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-500" />
+                          {change}
+                        </li>
                       ))}
-                    </div>
-                  </div>
+                    </ul>
+                  )}
+                  {component.reason && <p className="mt-2 text-xs leading-relaxed text-zinc-500">{component.reason}</p>}
                 </div>
-              </div>
-            </div>
+              ))}
+            </Section>
+          )}
+
+          {connections.length > 0 && (
+            <Section icon={Link2} iconClass="text-indigo-300" title="New connections" count={connections.length}>
+              {connections.map((connection, index) => (
+                <div key={index} className="rounded-xl border border-line bg-surface-2 p-4">
+                  <div className="flex flex-wrap items-center gap-2 text-[13px] font-medium text-zinc-100">
+                    <span>{nameOf(connection.source)}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>{nameOf(connection.target)}</span>
+                  </div>
+                  {connection.reason && <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">{connection.reason}</p>}
+                </div>
+              ))}
+            </Section>
           )}
         </div>
+      )}
 
-        {/* Footer - Action Buttons */}
-        <div className="p-6 border-t border-gray-700 bg-gray-800/50 flex items-center justify-between">
-          <div className="text-sm text-gray-400">
-            {changeSummary.total_changes} changes • {changeSummary.security_improvements.length} improvements
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onReject}
-              className="px-6 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
-            >
-              Keep Original
-            </button>
-            <button
-              onClick={onAccept}
-              className="px-6 py-3 bg-green-600 hover:bg-green-700 text-white font-bold rounded-lg transition-colors flex items-center gap-2"
-            >
-              <span>✓</span>
-              Accept Improved Architecture
-            </button>
-          </div>
+      {selectedTab === 'recommendations' && (
+        <div className="mx-auto max-w-4xl space-y-7">
+          {mitigation && (
+            <div className="rounded-xl border border-line bg-surface-2 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Attack mitigation</div>
+                  <div className="mt-0.5 text-sm font-semibold text-zinc-100">{mitigation.attack_name}</div>
+                </div>
+                <Badge tone={mitigation.prevented ? 'success' : 'danger'} dot>
+                  {mitigation.prevented ? 'Prevented' : 'Not fully mitigated'}
+                </Badge>
+              </div>
+              {techniques.length > 0 && (
+                <div className="mt-4 border-t border-line pt-3">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Mitigation techniques</div>
+                  <ul className="mt-2 space-y-1.5">
+                    {techniques.map((technique, index) => (
+                      <li key={index} className="flex gap-2 text-[13px] text-zinc-300">
+                        <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />
+                        {technique}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          <Section icon={ShieldCheck} iconClass="text-emerald-300" title="Security improvements" count={improvements.length}>
+            {improvements.length === 0 ? (
+              <p className="text-[13px] text-zinc-500">No security improvements were reported.</p>
+            ) : (
+              improvements.map((improvement, index) => (
+                <div key={index} className="flex items-start gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3">
+                  <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-300" />
+                  <span className="text-[13px] leading-relaxed text-zinc-300">{improvement}</span>
+                </div>
+              ))
+            )}
+          </Section>
+
+          <Section icon={ShieldOff} iconClass="text-red-300" title="Mitigated vulnerabilities" count={mitigated.length}>
+            {mitigated.length === 0 ? (
+              <p className="text-[13px] text-zinc-500">No mitigated vulnerabilities were reported.</p>
+            ) : (
+              mitigated.map((vulnerability, index) => (
+                <div key={index} className="flex items-start gap-3 rounded-xl border border-line bg-surface-2 px-4 py-3">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                  <span className="text-[13px] leading-relaxed text-zinc-300">{vulnerability}</span>
+                </div>
+              ))
+            )}
+          </Section>
         </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 };
+
+function CanvasPane({
+  dot,
+  title,
+  subtitle,
+  children,
+}: {
+  dot: string;
+  title: string;
+  subtitle: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-[360px] flex-col">
+      <div className="flex items-center gap-2.5 border-b border-line px-5 py-3">
+        <span className={cn('h-2 w-2 rounded-full', dot)} />
+        <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
+        <span className="text-xs tabular-nums text-zinc-500">{subtitle}</span>
+      </div>
+      <div className="relative flex-1 bg-canvas">{children}</div>
+    </div>
+  );
+}
+
+function Section({
+  icon: Icon,
+  iconClass,
+  title,
+  count,
+  children,
+}: {
+  icon: LucideIcon;
+  iconClass: string;
+  title: string;
+  count: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <section>
+      <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-zinc-100">
+        <Icon className={cn('h-4 w-4', iconClass)} />
+        {title}
+        <Badge tone="neutral" className="tabular-nums">{count}</Badge>
+      </h3>
+      <div className="space-y-2">{children}</div>
+    </section>
+  );
+}
+
+function EmptyState({ icon: Icon, title, hint }: { icon: LucideIcon; title: string; hint: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-14 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] text-zinc-400">
+        <Icon className="h-4 w-4" />
+      </div>
+      <p className="mt-3 text-sm text-zinc-300">{title}</p>
+      <p className="mt-1 max-w-xs text-[13px] text-zinc-500">{hint}</p>
+    </div>
+  );
+}

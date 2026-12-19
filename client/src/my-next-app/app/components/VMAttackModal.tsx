@@ -1,37 +1,31 @@
 /**
- * Simple VM Attack Simulation Modal
- * Clean interface for VM attack scenarios without Docker complexity
+ * VM Attack Simulation Modal
+ * Model-based attack scenarios against the current architecture: no real systems are touched.
  */
 
-import React, { useState, useEffect } from 'react';
-
-// Simple Card Components (inline to avoid import issues)
-const Card = ({ children, className = "", onClick }: any) => (
-  <div className={`bg-gray-800 border border-gray-700 rounded-lg ${className}`} onClick={onClick}>
-    {children}
-  </div>
-);
-
-const CardHeader = ({ children }: any) => (
-  <div className="p-4 border-b border-gray-700">
-    {children}
-  </div>
-);
-
-const CardTitle = ({ children, className = "" }: any) => (
-  <h3 className={`text-lg font-semibold text-white ${className}`}>
-    {children}
-  </h3>
-);
-
-const CardContent = ({ children, className = "" }: any) => (
-  <div className={`p-4 ${className}`}>
-    {children}
-  </div>
-);
-
-// Simple VM Attack API Configuration
-const VM_ATTACK_API = 'http://localhost:5000/api';
+import React, { useState, useCallback, useMemo } from 'react';
+import {
+  ArrowLeft,
+  CircleCheck,
+  Clock,
+  Loader2,
+  Percent,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  SquareTerminal,
+  TriangleAlert,
+  type LucideIcon,
+} from 'lucide-react';
+import { Architecture } from '../types';
+import { errorMessage, postJson } from '../config/api';
+import { useAsyncResult } from '../utils/useAsyncResult';
+import { humanize } from '../utils/componentVisuals';
+import { cn } from '../utils/cn';
+import { Modal } from './ui/modal';
+import { LiveLabPanel } from './LiveLabPanel';
+import { Button } from './ui/button';
+import { Badge, SeverityBadge } from './ui/badge';
 
 interface VMAttackScenario {
   id: string;
@@ -44,14 +38,36 @@ interface VMAttackScenario {
   affected_components: string[];
 }
 
-interface VMAttackModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  architecture: any;
+interface VMAttackScenariosResponse {
+  scenarios?: VMAttackScenario[];
 }
 
-const VMAttackModal: React.FC<VMAttackModalProps> = ({ isOpen, onClose, architecture }) => {
-  const [vmScenarios, setVmScenarios] = useState<VMAttackScenario[]>([]);
+interface VMAttackResult {
+  success?: boolean;
+  compromised_nodes?: string[];
+  attack_timeline?: Array<string | Record<string, unknown>>;
+}
+
+interface VMAttackModalProps {
+  onClose: () => void;
+  architecture: Architecture;
+}
+
+/** Timeline entries are strings today; tolerate structured entries without crashing. */
+const timelineText = (step: string | Record<string, unknown>): string => {
+  if (typeof step === 'string') return step;
+  const description = step.description ?? step.action ?? step.name;
+  return typeof description === 'string' ? description : JSON.stringify(step);
+};
+
+const formatProbability = (value: unknown): string | null =>
+  typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value * 100)}%` : null;
+
+const INTENSITY_LEVELS = ['low', 'medium', 'high'];
+const STEALTH_LEVELS = ['noisy', 'normal', 'stealthy'];
+
+/** Mount this only while it is open: it loads scenarios for the architecture it is given. */
+const VMAttackModal: React.FC<VMAttackModalProps> = ({ onClose, architecture }) => {
   const [selectedScenario, setSelectedScenario] = useState<VMAttackScenario | null>(null);
   const [attackConfig, setAttackConfig] = useState({
     intensity: 'medium',
@@ -59,333 +75,367 @@ const VMAttackModal: React.FC<VMAttackModalProps> = ({ isOpen, onClose, architec
     speed: 'normal',
     scope: 'multiple_targets'
   });
-  const [loading, setLoading] = useState(false);
   const [executing, setExecuting] = useState(false);
-  const [executionResult, setExecutionResult] = useState<any>(null);
-  const [canvasUpdates, setCanvasUpdates] = useState<any>({});
+  const [executionResult, setExecutionResult] = useState<VMAttackResult | null>(null);
+  const [executionError, setExecutionError] = useState<string | null>(null);
 
   // Load VM attack scenarios
-  const loadAttackScenarios = async () => {
-    if (!architecture) return;
-    
-    setLoading(true);
-    try {
-      const response = await fetch(`${VM_ATTACK_API}/vm-attack-scenarios`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ architecture })
-      });
-      
-      if (response.ok) {
-        const data = await response.json();
-        setVmScenarios(data.scenarios || []);
-        console.log(`✅ Loaded ${data.scenarios?.length || 0} VM attack scenarios`);
-      } else {
-        console.error('Failed to load VM attack scenarios');
-      }
-    } catch (error) {
-      console.error('Error loading VM attack scenarios:', error);
-    } finally {
-      setLoading(false);
+  const loadScenarios = useCallback(
+    () => postJson<VMAttackScenariosResponse>('vm-attack-scenarios', { architecture }),
+    [architecture]
+  );
+  const { state: scenarioState, retry: loadAttackScenarios } = useAsyncResult(loadScenarios);
+  const loading = scenarioState.status === 'loading';
+  const vmScenarios = scenarioState.status === 'success' ? scenarioState.data.scenarios ?? [] : [];
+  const error =
+    executionError ??
+    (scenarioState.status === 'error'
+      ? `Could not load attack scenarios: ${scenarioState.error}`
+      : null);
+
+  /** Scenario and result payloads refer to components by id or name; show names. */
+  const componentName = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const node of architecture.nodes ?? []) {
+      if (node.id && node.name) names.set(node.id, node.name);
     }
-  };
+    return (ref: string) => names.get(ref) ?? ref;
+  }, [architecture]);
 
   // Execute VM attack
   const executeAttack = async (scenario: VMAttackScenario) => {
     setExecuting(true);
-    setSelectedScenario(scenario);
-    
+    setExecutionError(null);
     try {
-      const response = await fetch(`${VM_ATTACK_API}/vm-attack-execute`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          architecture,
-          attack_id: scenario.id,
-          config: attackConfig
-        })
+      const result = await postJson<VMAttackResult>('vm-attack-execute', {
+        architecture,
+        attack_id: scenario.id,
+        config: attackConfig
       });
-      
-      if (response.ok) {
-        const result = await response.json();
-        setExecutionResult(result);
-        setCanvasUpdates(result.canvas_updates || {});
-        console.log('✅ VM Attack executed:', result);
-      } else {
-        console.error('VM Attack execution failed');
-      }
-    } catch (error) {
-      console.error('Error executing VM attack:', error);
+      setExecutionResult(result);
+    } catch (err) {
+      setExecutionError(`The simulation did not run: ${errorMessage(err)}`);
     } finally {
       setExecuting(false);
     }
   };
 
-  // Load scenarios when modal opens
-  useEffect(() => {
-    if (isOpen) {
-      loadAttackScenarios();
-    }
-  }, [isOpen]);
-
-  if (!isOpen) return null;
-
-  const getSeverityColor = (severity: string) => {
-    switch (severity?.toUpperCase()) {
-      case 'CRITICAL': return 'bg-red-500 text-white';
-      case 'HIGH': return 'bg-orange-500 text-white';
-      case 'MEDIUM': return 'bg-yellow-500 text-black';
-      case 'LOW': return 'bg-green-500 text-white';
-      default: return 'bg-gray-500 text-white';
-    }
+  const backToScenarios = () => {
+    setExecutionResult(null);
+    setSelectedScenario(null);
+    setExecutionError(null);
   };
 
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-gray-900 rounded-lg shadow-xl max-w-6xl w-full max-h-[90vh] overflow-auto">
-        <div className="p-6 border-b border-gray-700">
-          <div className="flex justify-between items-center">
-            <h2 className="text-xl font-bold text-white flex items-center gap-2">
-              🎯 VM Attack Simulation
-              <span className="text-sm font-normal text-gray-400">
-                Interactive Attack Scenarios
-              </span>
-            </h2>
-            <button
-              onClick={onClose}
-              className="text-gray-400 hover:text-white transition-colors"
-            >
-              ✕
-            </button>
-          </div>
-        </div>
+  const view: 'list' | 'configure' | 'result' = executionResult
+    ? 'result'
+    : selectedScenario
+      ? 'configure'
+      : 'list';
 
-        <div className="p-6 space-y-6">
-          
-          {/* Attack Scenarios */}
-          {!selectedScenario && (
-            <Card className="bg-gray-800 border-gray-700">
-              <CardHeader>
-                <CardTitle className="text-white flex items-center justify-between">
-                  <span>🔥 Available Attack Scenarios</span>
-                  <span className="text-sm font-normal text-gray-400">
-                    {vmScenarios.length} scenarios
-                  </span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {loading ? (
-                  <div className="flex justify-center py-8">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-96 overflow-y-auto">
-                    {vmScenarios.map((scenario) => (
-                      <Card 
-                        key={scenario.id}
-                        className="bg-gray-700 border-gray-600 cursor-pointer hover:bg-gray-600 transition-colors"
-                        onClick={() => setSelectedScenario(scenario)}
-                      >
-                        <CardContent className="p-4">
-                          <div className="flex items-start justify-between mb-2">
-                            <h4 className="font-medium text-sm text-white">{scenario.name}</h4>
-                            <span className={`px-2 py-1 rounded text-xs ${getSeverityColor(scenario.severity)}`}>
-                              {scenario.severity}
-                            </span>
-                          </div>
-                          <p className="text-xs text-gray-400 mb-3">
-                            {scenario.description}
-                          </p>
-                          <div className="grid grid-cols-2 gap-2 text-xs">
-                            <div>
-                              <span className="font-medium text-gray-300">Duration:</span>
-                              <br />
-                              <span className="text-gray-400">{scenario.estimated_duration}</span>
-                            </div>
-                            <div>
-                              <span className="font-medium text-gray-300">Success:</span>
-                              <br />
-                              <span className="text-gray-400">{(scenario.success_probability * 100).toFixed(0)}%</span>
-                            </div>
-                          </div>
-                          <div className="mt-2">
-                            <span className="px-2 py-1 bg-blue-600 text-white rounded text-xs">
-                              {scenario.category}
-                            </span>
-                          </div>
-                        </CardContent>
-                      </Card>
+  let footer: React.ReactNode = undefined;
+  if (view === 'configure' && selectedScenario) {
+    footer = (
+      <>
+        <Button variant="secondary" onClick={backToScenarios} disabled={executing} className="mr-auto">
+          <ArrowLeft className="h-4 w-4" />
+          Back
+        </Button>
+        <Button variant="primary" onClick={() => executeAttack(selectedScenario)} disabled={executing}>
+          {executing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+          {executing ? 'Running simulation...' : 'Execute Attack Simulation'}
+        </Button>
+      </>
+    );
+  } else if (view === 'result') {
+    footer = (
+      <Button variant="secondary" onClick={backToScenarios}>
+        <RotateCcw className="h-4 w-4" />
+        New attack
+      </Button>
+    );
+  }
+
+  const affected = (selectedScenario?.affected_components ?? []).filter(Boolean);
+  const compromised = (executionResult?.compromised_nodes ?? []).filter(Boolean);
+  const timeline = executionResult?.attack_timeline ?? [];
+
+  return (
+    <Modal
+      onClose={onClose}
+      icon={SquareTerminal}
+      tone="danger"
+      size="lg"
+      title="VM Attack Simulation"
+      description="Model-based simulation: no real systems are attacked"
+      footer={footer}
+    >
+      <div className="space-y-5">
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-500/[0.07] px-3.5 py-3 text-[13px] text-red-200"
+          >
+            <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="flex-1">{error}</span>
+            {!selectedScenario && (
+              <Button variant="secondary" size="xs" onClick={loadAttackScenarios} className="-my-0.5">
+                <RotateCcw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+            )}
+          </div>
+        )}
+
+        {view === 'list' && <LiveLabPanel architecture={architecture} />}
+
+        {/* Scenario list */}
+        {view === 'list' && (
+          <section>
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h3 className="text-sm font-semibold text-zinc-100">Available attack scenarios</h3>
+              {!loading && !error && (
+                <span className="text-xs tabular-nums text-zinc-500">
+                  {vmScenarios.length} {vmScenarios.length === 1 ? 'scenario' : 'scenarios'}
+                </span>
+              )}
+            </div>
+
+            {loading ? (
+              <div className="flex items-center justify-center gap-2 py-16 text-[13px] text-zinc-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading scenarios for this architecture...
+              </div>
+            ) : vmScenarios.length === 0 ? (
+              <EmptyState
+                icon={SquareTerminal}
+                title={error ? 'No scenarios to show' : 'No attack scenarios found'}
+                hint={
+                  error
+                    ? 'Retry once the simulation backend is reachable.'
+                    : 'The backend found no attack scenarios for this architecture.'
+                }
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {vmScenarios.map((scenario) => {
+                  const probability = formatProbability(scenario.success_probability);
+                  return (
+                    <button
+                      key={scenario.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedScenario(scenario);
+                        setExecutionError(null);
+                      }}
+                      className="flex flex-col rounded-xl border border-line bg-surface-2 p-4 text-left transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="text-[13px] font-medium leading-5 text-zinc-100">{scenario.name}</span>
+                        {scenario.severity && <SeverityBadge severity={scenario.severity} />}
+                      </div>
+                      {scenario.description && (
+                        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-zinc-400">{scenario.description}</p>
+                      )}
+                      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-zinc-500">
+                        {scenario.category && <Badge tone="neutral">{humanize(scenario.category)}</Badge>}
+                        {scenario.estimated_duration && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5" />
+                            {scenario.estimated_duration}
+                          </span>
+                        )}
+                        {probability && (
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Percent className="h-3.5 w-3.5" />
+                            {probability} success
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Configuration */}
+        {view === 'configure' && selectedScenario && (
+          <section className="space-y-5">
+            <div className="rounded-xl border border-line bg-surface-2 p-4">
+              <div className="flex items-start justify-between gap-3">
+                <h3 className="text-sm font-semibold text-zinc-50">{selectedScenario.name}</h3>
+                {selectedScenario.severity && <SeverityBadge severity={selectedScenario.severity} />}
+              </div>
+              {selectedScenario.description && (
+                <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">{selectedScenario.description}</p>
+              )}
+              {affected.length > 0 && (
+                <div className="mt-3">
+                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Affects</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {affected.map((ref) => (
+                      <Badge key={ref} tone="neutral">
+                        {componentName(ref)}
+                      </Badge>
                     ))}
                   </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Attack Configuration */}
-          {selectedScenario && !executionResult && (
-            <Card className="bg-gray-800 border-gray-700">
-              <CardHeader>
-                <CardTitle className="text-white flex items-center justify-between">
-                  <span>⚙️ Configure: {selectedScenario.name}</span>
-                  <button
-                    onClick={() => setSelectedScenario(null)}
-                    className="text-gray-400 hover:text-white text-sm"
-                  >
-                    ← Back
-                  </button>
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Attack Description */}
-                <div className="p-4 bg-gray-700 rounded-lg">
-                  <p className="text-gray-300">{selectedScenario.description}</p>
-                  <div className="mt-2 text-sm text-gray-400">
-                    <span className="font-medium">Affects:</span> {selectedScenario.affected_components.join(', ')}
-                  </div>
                 </div>
+              )}
+            </div>
 
-                {/* Configuration Options */}
-                <div className="grid grid-cols-2 gap-4">
-                  {/* Intensity */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">Attack Intensity</label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {['low', 'medium', 'high'].map((level) => (
-                        <button
-                          key={level}
-                          onClick={() => setAttackConfig({...attackConfig, intensity: level})}
-                          className={`px-3 py-2 rounded text-xs font-medium ${
-                            attackConfig.intensity === level 
-                              ? 'bg-blue-600 text-white' 
-                              : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                          }`}
-                        >
-                          {level.charAt(0).toUpperCase() + level.slice(1)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Segmented
+                label="Attack intensity"
+                options={INTENSITY_LEVELS}
+                value={attackConfig.intensity}
+                onChange={(intensity) => setAttackConfig({ ...attackConfig, intensity })}
+              />
+              <Segmented
+                label="Stealth level"
+                options={STEALTH_LEVELS}
+                value={attackConfig.stealth_level}
+                onChange={(stealth_level) => setAttackConfig({ ...attackConfig, stealth_level })}
+              />
+            </div>
+          </section>
+        )}
 
-                  {/* Stealth Level */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-300 mb-2">Stealth Level</label>
-                    <div className="grid grid-cols-3 gap-1">
-                      {['noisy', 'normal', 'stealthy'].map((level) => (
-                        <button
-                          key={level}
-                          onClick={() => setAttackConfig({...attackConfig, stealth_level: level})}
-                          className={`px-3 py-2 rounded text-xs font-medium ${
-                            attackConfig.stealth_level === level 
-                              ? 'bg-blue-600 text-white' 
-                              : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-                          }`}
-                        >
-                          {level.charAt(0).toUpperCase() + level.slice(1)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+        {/* Results */}
+        {view === 'result' && executionResult && (
+          <section className="space-y-5">
+            <div>
+              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Results</div>
+              <h3 className="mt-0.5 text-sm font-semibold text-zinc-100">{selectedScenario?.name}</h3>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <ResultStat
+                icon={executionResult.success ? ShieldAlert : CircleCheck}
+                tone={executionResult.success ? 'danger' : 'success'}
+                label="Outcome"
+                value={executionResult.success ? 'Attack succeeded' : 'Attack failed'}
+              />
+              <ResultStat label="Compromised" value={String(compromised.length)} numeric />
+              <ResultStat label="Steps" value={String(timeline.length)} numeric />
+            </div>
+
+            {compromised.length > 0 && (
+              <div>
+                <h4 className="text-sm font-semibold text-zinc-100">Compromised components</h4>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {compromised.map((ref) => (
+                    <Badge key={ref} tone="danger">
+                      {componentName(ref)}
+                    </Badge>
+                  ))}
                 </div>
+              </div>
+            )}
 
-                {/* Execute Button */}
-                <div className="pt-4 border-t border-gray-600">
-                  <button 
-                    onClick={() => executeAttack(selectedScenario)}
-                    disabled={executing}
-                    className="w-full bg-red-600 hover:bg-red-700 disabled:bg-gray-600 text-white px-4 py-3 rounded-lg font-medium transition-colors"
-                  >
-                    {executing ? (
-                      <span className="flex items-center justify-center gap-2">
-                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                        Executing Attack...
-                      </span>
-                    ) : (
-                      '🚀 Execute Attack Simulation'
-                    )}
-                  </button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Execution Results */}
-          {executionResult && (
-            <Card className="bg-gray-800 border-gray-700">
-              <CardHeader>
-                <CardTitle className="text-white flex items-center justify-between">
-                  <span>📊 Attack Results: {selectedScenario?.name}</span>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => {
-                        setExecutionResult(null);
-                        setSelectedScenario(null);
-                      }}
-                      className="text-gray-400 hover:text-white text-sm"
+            {timeline.length > 0 && (
+              <div>
+                <h4 className="text-sm font-semibold text-zinc-100">Attack timeline</h4>
+                <ol className="mt-2 max-h-64 space-y-1.5 overflow-y-auto">
+                  {timeline.map((step, index) => (
+                    <li
+                      key={index}
+                      className="flex gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[13px] text-zinc-300"
                     >
-                      ← New Attack
-                    </button>
-                  </div>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-4">
-                  {/* Attack Status */}
-                  <div className="grid grid-cols-3 gap-4">
-                    <div className="text-center p-3 bg-gray-700 rounded-lg">
-                      <div className="text-2xl mb-1">
-                        {executionResult.success ? '✅' : '❌'}
-                      </div>
-                      <div className="text-sm text-gray-300">
-                        {executionResult.success ? 'Success' : 'Failed'}
-                      </div>
-                    </div>
-                    <div className="text-center p-3 bg-gray-700 rounded-lg">
-                      <div className="text-lg font-bold text-white mb-1">
-                        {executionResult.compromised_nodes?.length || 0}
-                      </div>
-                      <div className="text-sm text-gray-300">Compromised</div>
-                    </div>
-                    <div className="text-center p-3 bg-gray-700 rounded-lg">
-                      <div className="text-lg font-bold text-white mb-1">
-                        {executionResult.attack_timeline?.length || 0}
-                      </div>
-                      <div className="text-sm text-gray-300">Steps</div>
-                    </div>
-                  </div>
+                      <span className="w-5 shrink-0 text-right font-mono text-xs leading-5 tabular-nums text-zinc-500">
+                        {index + 1}
+                      </span>
+                      <span className="leading-5">{timelineText(step)}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+    </Modal>
+  );
+};
 
-                  {/* Attack Timeline */}
-                  {executionResult.attack_timeline && (
-                    <div>
-                      <h4 className="text-white font-medium mb-2">Attack Timeline</h4>
-                      <div className="space-y-2 max-h-48 overflow-y-auto">
-                        {executionResult.attack_timeline.map((step: string, index: number) => (
-                          <div key={index} className="text-sm text-gray-300 p-2 bg-gray-700 rounded">
-                            <span className="text-blue-400">Step {index + 1}:</span> {step}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Canvas Update Note */}
-                  {Object.keys(canvasUpdates).length > 0 && (
-                    <div className="p-3 bg-blue-900 border border-blue-600 rounded-lg">
-                      <div className="text-blue-200 font-medium">Canvas Updated</div>
-                      <div className="text-blue-300 text-sm">
-                        Check your architecture canvas for real-time node status changes
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-        </div>
+function Segmented({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: string[];
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 text-[13px] font-medium text-zinc-200">{label}</div>
+      <div role="group" aria-label={label} className="grid grid-cols-3 gap-0.5 rounded-lg border border-line-strong bg-surface-2 p-0.5">
+        {options.map((option) => {
+          const active = value === option;
+          return (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(option)}
+              className={cn(
+                'h-8 rounded-md text-[13px] font-medium transition-colors',
+                active ? 'bg-accent-soft text-indigo-200 ring-1 ring-inset ring-indigo-400/30' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+              )}
+            >
+              {humanize(option)}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
-};
+}
+
+function ResultStat({
+  label,
+  value,
+  icon: Icon,
+  tone,
+  numeric,
+}: {
+  label: string;
+  value: string;
+  icon?: LucideIcon;
+  tone?: 'success' | 'danger';
+  numeric?: boolean;
+}) {
+  return (
+    <div className="rounded-xl border border-line bg-surface-2 p-4">
+      <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">{label}</div>
+      <div
+        className={cn(
+          'mt-1.5 flex items-center gap-2',
+          numeric ? 'text-2xl font-semibold tabular-nums text-zinc-50' : 'text-sm font-medium',
+          tone === 'success' && 'text-emerald-300',
+          tone === 'danger' && 'text-red-300'
+        )}
+      >
+        {Icon && <Icon className="h-4 w-4" />}
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({ icon: Icon, title, hint }: { icon: LucideIcon; title: string; hint: string }) {
+  return (
+    <div className="flex flex-col items-center justify-center py-14 text-center">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] text-zinc-400">
+        <Icon className="h-4 w-4" />
+      </div>
+      <p className="mt-3 text-sm text-zinc-300">{title}</p>
+      <p className="mt-1 max-w-xs text-[13px] text-zinc-500">{hint}</p>
+    </div>
+  );
+}
 
 export default VMAttackModal;

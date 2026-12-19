@@ -1,225 +1,191 @@
 /**
  * API Route: Architectures Storage
- * Handles CRUD operations for architecture storage
+ * CRUD for saved architectures. Persistence is optional: without MONGO_URI
+ * every handler answers 503 and the app keeps using browser storage.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { connectToDatabase } from '../../../lib/dbConnection';
+import { resolveUserId } from '../../../lib/currentUser';
+import ArchitectureStorage from '../../../lib/models/ArchitectureStorage';
+import {
+  errorResponse,
+  isPlainObject,
+  parseEnum,
+  parseId,
+  parseJsonObject,
+  parsePagination,
+  requireObject,
+  RequestError,
+} from '../../../lib/routeHelpers';
 
-// Import MongoDB models
-const ArchitectureStorage = require('../../../lib/models/ArchitectureStorage');
+const TRIGGER_TYPES = ['manual_save', 'attack_mitigation', 'self_healing', 'ai_suggestion'] as const;
+const SECURITY_LEVELS = ['low', 'medium', 'high'] as const;
+
+const asString = (value: unknown, fallback: string): string =>
+  typeof value === 'string' && value.trim() ? value : fallback;
+
+/** Validate an architecture payload and normalise it into a version document. */
+function toVersionData(architectureData: Record<string, unknown>) {
+  const { nodes, connections, network_zones: networkZones } = architectureData;
+  if (!Array.isArray(nodes)) {
+    throw new RequestError('architecture_data.nodes must be an array');
+  }
+  if (connections !== undefined && !Array.isArray(connections)) {
+    throw new RequestError('architecture_data.connections must be an array');
+  }
+  if (networkZones !== undefined && !Array.isArray(networkZones)) {
+    throw new RequestError('architecture_data.network_zones must be an array');
+  }
+
+  const metadata = isPlainObject(architectureData.metadata) ? architectureData.metadata : {};
+  const createdAt = new Date(asString(metadata.created_at, new Date().toISOString()));
+
+  return {
+    metadata: {
+      company_name: asString(metadata.company_name, 'Untitled Architecture'),
+      architecture_type: asString(metadata.architecture_type, 'custom'),
+      created_at: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+      updated_at: new Date(),
+      security_level: parseEnum(metadata.security_level, SECURITY_LEVELS, 'security_level') ?? 'medium',
+      description: asString(metadata.description, ''),
+    },
+    nodes,
+    connections: connections ?? [],
+    network_zones: networkZones ?? [],
+  };
+}
+
+function parseTrigger(triggerInfo: unknown) {
+  const info = isPlainObject(triggerInfo) ? triggerInfo : {};
+  return {
+    type: parseEnum(info.trigger_type, TRIGGER_TYPES, 'trigger_type') ?? 'manual_save',
+    id: typeof info.trigger_id === 'string' ? info.trigger_id : undefined,
+  };
+}
 
 /**
- * GET /api/architectures - Get user's architectures
+ * GET /api/architectures - List a user's architectures
  * Query params: user_id, limit, offset
  */
 export async function GET(request: NextRequest) {
   try {
-    await connectToDatabase();
-    
     const { searchParams } = new URL(request.url);
-    const user_id = searchParams.get('user_id') || 'sample_user_123';
-    const limit = parseInt(searchParams.get('limit') || '20');
-    const offset = parseInt(searchParams.get('offset') || '0');
-    
-    const architectures = await ArchitectureStorage.findByUserId(user_id)
-      .limit(limit)
+    const userId = await resolveUserId(searchParams.get('user_id'));
+    const { limit, offset } = parsePagination(searchParams);
+
+    await connectToDatabase();
+    const architectures = await ArchitectureStorage.find({ user_id: userId })
+      .sort({ updated_at: -1 })
       .skip(offset)
-      .sort({ created_at: -1 });
-    
-    return NextResponse.json({
-      success: true,
-      data: architectures,
-      count: architectures.length
-    });
-    
+      .limit(limit)
+      .lean();
+
+    return NextResponse.json({ success: true, data: architectures, count: architectures.length });
   } catch (error) {
-    console.error('Error fetching architectures:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to fetch architectures' },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Failed to fetch architectures');
   }
 }
 
 /**
- * POST /api/architectures - Save new architecture
+ * POST /api/architectures - Save a new architecture
  */
 export async function POST(request: NextRequest) {
   try {
+    const body = await parseJsonObject(request);
+    const userId = await resolveUserId(body.user_id);
+    const version = toVersionData(requireObject(body.architecture_data, 'architecture_data'));
+    const trigger = parseTrigger(body.trigger_info);
+
     await connectToDatabase();
-    
-    const body = await request.json();
-    const {
-      user_id = 'sample_user_123',
-      architecture_data,
-      metadata,
-      trigger_info
-    } = body;
-    
-    // Validate required fields
-    if (!architecture_data) {
-      return NextResponse.json(
-        { success: false, error: 'Architecture data is required' },
-        { status: 400 }
-      );
-    }
-    
-    // Create new architecture storage document
-    const architectureStorage = new ArchitectureStorage({
-      user_id,
-      architecture_id: `arch_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+    const saved = await new ArchitectureStorage({
+      user_id: userId,
+      architecture_id: `arch_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
       current_metadata: {
-        company_name: architecture_data?.metadata?.company_name || 'Untitled Architecture',
-        architecture_type: architecture_data?.metadata?.architecture_type || 'custom',
-        security_level: architecture_data?.metadata?.security_level || 'medium',
-        description: architecture_data?.metadata?.description || ''
+        company_name: version.metadata.company_name,
+        architecture_type: version.metadata.architecture_type,
+        security_level: version.metadata.security_level,
+        description: version.metadata.description,
       },
-      versions: [{
-        version_name: 'v1.0',
-        version_number: 1,
-        description: 'Initial version',
-        is_current: true,
-        metadata: {
-          company_name: architecture_data?.metadata?.company_name || 'Untitled Architecture',
-          architecture_type: architecture_data?.metadata?.architecture_type || 'custom',
-          created_at: new Date(architecture_data?.metadata?.created_at || Date.now()),
-          updated_at: new Date(),
-          security_level: architecture_data?.metadata?.security_level || 'medium',
-          description: architecture_data?.metadata?.description || ''
+      versions: [
+        {
+          version_name: 'v1.0',
+          version_number: 1,
+          description: 'Initial version',
+          is_current: true,
+          ...version,
+          trigger_type: trigger.type,
+          trigger_id: trigger.id,
         },
-        nodes: architecture_data?.nodes || [],
-        connections: architecture_data?.connections || [],
-        network_zones: architecture_data?.network_zones || [],
-        trigger_type: trigger_info?.trigger_type || 'manual_save',
-        trigger_id: trigger_info?.trigger_id
-      }]
-    });
-    
-    const savedArchitecture = await architectureStorage.save();
-    
-    return NextResponse.json({
-      success: true,
-      data: savedArchitecture,
-      message: 'Architecture saved successfully'
-    });
-    
-  } catch (error) {
-    console.error('Error saving architecture:', error);
+      ],
+    }).save();
+
     return NextResponse.json(
-      { success: false, error: 'Failed to save architecture' },
-      { status: 500 }
+      { success: true, data: saved, message: 'Architecture saved successfully' },
+      { status: 201 }
     );
+  } catch (error) {
+    return errorResponse(error, 'Failed to save architecture');
   }
 }
 
 /**
- * PUT /api/architectures - Update existing architecture
+ * PUT /api/architectures - Add a new version to an existing architecture
  */
 export async function PUT(request: NextRequest) {
   try {
+    const body = await parseJsonObject(request);
+    const architectureId = parseId(body.architecture_id, 'architecture_id');
+    const userId = await resolveUserId(body.user_id);
+    const version = toVersionData(requireObject(body.architecture_data, 'architecture_data'));
+    const trigger = parseTrigger(body.trigger_info);
+    const metadata = isPlainObject(body.metadata) ? body.metadata : {};
+
     await connectToDatabase();
-    
-    const body = await request.json();
-    const {
-      architecture_id,
-      user_id = 'sample_user_123',
-      architecture_data,
-      metadata,
-      trigger_info
-    } = body;
-    
-    if (!architecture_id) {
-      return NextResponse.json(
-        { success: false, error: 'Architecture ID is required' },
-        { status: 400 }
-      );
+    const stored = await ArchitectureStorage.findOne({ architecture_id: architectureId, user_id: userId });
+    if (!stored) {
+      throw new RequestError('Architecture not found', 404);
     }
-    
-    // Find the architecture
-    const architectureStorage = await ArchitectureStorage.findOne({
-      architecture_id,
-      user_id
-    });
-    
-    if (!architectureStorage) {
-      return NextResponse.json(
-        { success: false, error: 'Architecture not found' },
-        { status: 404 }
-      );
-    }
-    
-    // Add new version
-    const newVersion = await architectureStorage.addNewVersion(
-      architecture_data,
+
+    stored.addNewVersion(
       {
-        name: metadata?.name,
-        description: metadata?.description,
-        tags: metadata?.tags,
-        ...metadata
+        ...version,
+        version_name: typeof metadata.name === 'string' ? metadata.name : undefined,
+        description: typeof metadata.description === 'string' ? metadata.description : undefined,
       },
-      {
-        trigger_type: trigger_info?.trigger_type || 'manual',
-        trigger_id: trigger_info?.trigger_id,
-        notes: trigger_info?.notes || ''
-      }
+      trigger.type,
+      trigger.id ?? null
     );
-    
+    const saved = await stored.save();
+
     return NextResponse.json({
       success: true,
-      data: newVersion,
-      message: 'Architecture updated successfully'
+      data: saved.getCurrentVersion(),
+      message: 'Architecture updated successfully',
     });
-    
   } catch (error) {
-    console.error('Error updating architecture:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to update architecture' },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Failed to update architecture');
   }
 }
 
 /**
- * DELETE /api/architectures - Delete architecture
+ * DELETE /api/architectures - Delete an architecture
+ * Query params: architecture_id, user_id
  */
 export async function DELETE(request: NextRequest) {
   try {
-    await connectToDatabase();
-    
     const { searchParams } = new URL(request.url);
-    const architecture_id = searchParams.get('architecture_id');
-    const user_id = searchParams.get('user_id') || 'sample_user_123';
-    
-    if (!architecture_id) {
-      return NextResponse.json(
-        { success: false, error: 'Architecture ID is required' },
-        { status: 400 }
-      );
-    }
-    
-    const result = await ArchitectureStorage.deleteOne({
-      architecture_id,
-      user_id
-    });
-    
+    const architectureId = parseId(searchParams.get('architecture_id'), 'architecture_id');
+    const userId = await resolveUserId(searchParams.get('user_id'));
+
+    await connectToDatabase();
+    const result = await ArchitectureStorage.deleteOne({ architecture_id: architectureId, user_id: userId });
     if (result.deletedCount === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Architecture not found' },
-        { status: 404 }
-      );
+      throw new RequestError('Architecture not found', 404);
     }
-    
-    return NextResponse.json({
-      success: true,
-      message: 'Architecture deleted successfully'
-    });
-    
+
+    return NextResponse.json({ success: true, message: 'Architecture deleted successfully' });
   } catch (error) {
-    console.error('Error deleting architecture:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to delete architecture' },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Failed to delete architecture');
   }
 }

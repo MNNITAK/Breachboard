@@ -1,145 +1,130 @@
 /**
- * Component Sidebar
- * Displays categorized components that can be dragged onto the canvas
- * Supports search and filtering functionality
+ * Component library: searchable, categorised list of components to drag onto the canvas.
  */
 
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
+import { ChevronRight, GripVertical, Search, SquareDashed, X } from 'lucide-react';
 import { ComponentCategory, ComponentConfiguration } from '../../types';
 import { useComponentRegistry } from '../../utils/componentRegistry';
-import { Button } from '../ui/button';
-import { 
-  FiSearch, 
-  FiChevronDown, 
-  FiChevronRight,
-  FiLayers,
-  FiMaximize2,
-  FiMinimize2
-} from 'react-icons/fi';
-import { 
-  HiOutlineCloud,
-  HiOutlineShieldCheck,
-  HiOutlineGlobeAlt,
-  HiOutlineCpuChip,
-  HiOutlineServerStack,
-  HiOutlineDevicePhoneMobile,
-  HiOutlineCog6Tooth,
-  HiOutlineCubeTransparent
-} from 'react-icons/hi2';
+import { categoryColor, categoryIcon, componentIcon, humanize, typeLabel } from '../../utils/componentVisuals';
+import { CATEGORIES, ZONE_KINDS } from '../../catalog/taxonomy';
+import { TRUST_NAMES, zoneStyle } from '../../utils/zones';
 
 interface ComponentSidebarProps {
   className?: string;
 }
 
-interface DraggableComponentProps {
-  component: ComponentConfiguration;
-  onDragStart: (component: ComponentConfiguration) => void;
-}
+const DraggableComponent: React.FC<{ component: ComponentConfiguration }> = ({ component }) => {
+  const color = categoryColor(component.category);
+  const icon = componentIcon(component.component_type, component.category);
 
-/**
- * Individual draggable component item
- */
-const DraggableComponent: React.FC<DraggableComponentProps> = ({ 
-  component, 
-  onDragStart 
-}) => {
   const handleDragStart = (e: React.DragEvent) => {
-    // Set drag data for drop handling
-    e.dataTransfer.setData('application/reactflow', JSON.stringify({
-      type: 'component',
-      componentType: component.component_type,
-      componentConfig: component
-    }));
-    
-    // Call parent handler
-    onDragStart(component);
+    e.dataTransfer.setData(
+      'application/reactflow',
+      JSON.stringify({ type: 'component', componentType: component.component_type, componentConfig: component })
+    );
+    e.dataTransfer.effectAllowed = 'move';
   };
 
   return (
     <div
       draggable
       onDragStart={handleDragStart}
-      className="flex items-center gap-3 p-3.5 rounded-lg border border-slate-700/50 hover:border-cyan-500/60 bg-slate-800/40 hover:bg-slate-700/60 cursor-grab active:cursor-grabbing transition-all duration-300 group backdrop-blur-sm hover:shadow-lg hover:shadow-cyan-500/10"
+      title={component.description}
+      className="group flex cursor-grab items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04] active:cursor-grabbing"
     >
-      <div className="text-2xl flex-shrink-0 text-cyan-400">
-        {component.icon}
+      <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ring-1 ${color.tile}`}>
+        {React.createElement(icon, { className: `h-3.5 w-3.5 ${color.text}` })}
       </div>
-      <div className="flex-1 min-w-0">
-        <div className="font-semibold text-sm text-slate-100 truncate tracking-wide">
-          {component.component_type.replace(/_/g, ' ').toUpperCase()}
-        </div>
-        <div className="text-xs text-slate-400 truncate mt-0.5">
-          {component.description}
-        </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] text-zinc-200 group-hover:text-zinc-50">{typeLabel(component.component_type)}</div>
+        <div className="truncate text-[11px] text-zinc-500">{component.description}</div>
       </div>
-      <div className="opacity-0 group-hover:opacity-100 transition-opacity">
-        <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse shadow-lg shadow-cyan-400/50"></div>
-      </div>
+      <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-600 opacity-0 transition-opacity group-hover:opacity-100" />
     </div>
   );
 };
 
-/**
- * Category section with collapsible components
- */
-interface CategorySectionProps {
-  category: ComponentCategory;
-  isExpanded: boolean;
-  onToggle: () => void;
-  onComponentDragStart: (component: ComponentConfiguration) => void;
-}
+const ZONE_SECTION_ID = 'zones';
 
-const CategorySection: React.FC<CategorySectionProps> = ({
+const DraggableZone: React.FC<{ kind: string }> = ({ kind }) => {
+  const entry = ZONE_KINDS[kind];
+  const style = zoneStyle(kind);
+  const handleDragStart = (e: React.DragEvent) => {
+    e.dataTransfer.setData('application/reactflow', JSON.stringify({ type: 'zone', zoneKind: kind }));
+    e.dataTransfer.effectAllowed = 'move';
+  };
+  return (
+    <div
+      draggable
+      onDragStart={handleDragStart}
+      title={`Drop on the canvas, then resize it around the components that belong in the ${entry.label}`}
+      className="group flex cursor-grab items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-white/[0.04] active:cursor-grabbing"
+    >
+      <div
+        className="h-7 w-7 shrink-0 rounded-md"
+        style={{ border: `1.5px ${style.dashed ? 'dashed' : 'solid'} ${style.border}`, background: style.fill }}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px] text-zinc-200 group-hover:text-zinc-50">{entry.label}</div>
+        <div className="truncate text-[11px]" style={{ color: style.text }}>
+          {entry.trust === null ? 'Location frame' : `Trust ${entry.trust} · ${TRUST_NAMES[entry.trust]}`}
+        </div>
+      </div>
+      <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-600 opacity-0 transition-opacity group-hover:opacity-100" />
+    </div>
+  );
+};
+
+const ZoneSection: React.FC<{ kinds: string[]; isExpanded: boolean; onToggle: () => void }> = ({ kinds, isExpanded, onToggle }) => (
+  <div>
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-expanded={isExpanded}
+      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04]"
+    >
+      <ChevronRight className={`h-3.5 w-3.5 text-zinc-500 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+      <SquareDashed className="h-4 w-4 text-amber-300" />
+      <span className="flex-1 text-[13px] font-medium text-zinc-200">Zones &amp; boundaries</span>
+      <span className="text-[11px] tabular-nums text-zinc-500">{kinds.length}</span>
+    </button>
+    {isExpanded && (
+      <div className="mb-1 ml-[13px] space-y-0.5 border-l border-line pl-2">
+        {kinds.map((kind) => (
+          <DraggableZone key={kind} kind={kind} />
+        ))}
+      </div>
+    )}
+  </div>
+);
+
+const CategorySection: React.FC<{ category: ComponentCategory; isExpanded: boolean; onToggle: () => void }> = ({
   category,
   isExpanded,
   onToggle,
-  onComponentDragStart
 }) => {
-  // Icon mapping for categories
-  const getCategoryIcon = (categoryId: string) => {
-    const iconMap: Record<string, React.ReactElement> = {
-      cloud: <HiOutlineCloud className="w-5 h-5" />,
-      security: <HiOutlineShieldCheck className="w-5 h-5" />,
-      network: <HiOutlineGlobeAlt className="w-5 h-5" />,
-      compute: <HiOutlineCpuChip className="w-5 h-5" />,
-      data: <HiOutlineServerStack className="w-5 h-5" />,
-      endpoints: <HiOutlineDevicePhoneMobile className="w-5 h-5" />,
-      specialized: <HiOutlineCog6Tooth className="w-5 h-5" />,
-      infrastructure: <HiOutlineCubeTransparent className="w-5 h-5" />
-    };
-    return iconMap[categoryId] || <FiLayers className="w-5 h-5" />;
-  };
-
+  const icon = categoryIcon(category.id);
+  const color = categoryColor(category.id);
   return (
-    <div className="border border-slate-700/30 rounded-xl overflow-hidden bg-slate-800/30 backdrop-blur-sm hover:border-cyan-500/30 transition-all duration-300">
+    <div>
       <button
+        type="button"
         onClick={onToggle}
-        className="w-full flex items-center gap-3 p-4 bg-slate-800/50 hover:bg-slate-700/50 transition-all duration-200 group"
+        aria-expanded={isExpanded}
+        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04]"
       >
-        <span className="text-cyan-400 group-hover:text-cyan-300 transition-colors">{getCategoryIcon(category.id)}</span>
-        <span className="flex-1 text-left font-bold text-slate-100 tracking-wide uppercase text-sm">
-          {category.name}
-        </span>
-        <span className="text-xs bg-cyan-500/20 text-cyan-300 px-3 py-1 rounded-full font-semibold border border-cyan-500/30">
-          {category.components.length}
-        </span>
-        {isExpanded ? (
-          <FiChevronDown className="text-slate-400 w-4 h-4" />
-        ) : (
-          <FiChevronRight className="text-slate-400 w-4 h-4" />
-        )}
+        <ChevronRight className={`h-3.5 w-3.5 text-zinc-500 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
+        {React.createElement(icon, { className: `h-4 w-4 ${color.text}` })}
+        <span className="flex-1 text-[13px] font-medium text-zinc-200">{category.name}</span>
+        <span className="text-[11px] tabular-nums text-zinc-500">{category.components.length}</span>
       </button>
-      
       {isExpanded && (
-        <div className="p-3 space-y-2 bg-slate-900/40">
+        <div className="mb-1 ml-[13px] space-y-0.5 border-l border-line pl-2">
           {category.components.map((component) => (
-            <DraggableComponent
-              key={component.component_type}
-              component={component}
-              onDragStart={onComponentDragStart}
-            />
+            <DraggableComponent key={component.component_type} component={component} />
           ))}
         </div>
       )}
@@ -147,171 +132,112 @@ const CategorySection: React.FC<CategorySectionProps> = ({
   );
 };
 
-
-
-/**
- * Main sidebar component
- */
-export const ComponentSidebar: React.FC<ComponentSidebarProps> = ({ 
-  className 
-}) => {
+export const ComponentSidebar: React.FC<ComponentSidebarProps> = ({ className = '' }) => {
   const { getComponentsByCategory, searchComponents } = useComponentRegistry();
   const [searchQuery, setSearchQuery] = useState('');
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
-  const [draggedComponent, setDraggedComponent] = useState<ComponentConfiguration | null>(null);
+  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(() => new Set(['zones', 'clients']));
+  const searching = searchQuery.trim().length > 0;
 
-  // Get categories and filter based on search
-  const categories = useMemo(() => {
-    const allCategories = getComponentsByCategory();
-    
-    if (!searchQuery.trim()) {
-      return Object.entries(allCategories).map(([categoryName, components]) => ({
-        id: categoryName,
-        name: categoryName.charAt(0).toUpperCase() + categoryName.slice(1),
-        icon: '', // Icon will be rendered by getCategoryIcon function
-        components: components
-      }));
-    }
-    
-    // Search across all components
-    const searchResults = searchComponents(searchQuery);
-    const searchCategories: Record<string, ComponentConfiguration[]> = {};
-    
-    searchResults.forEach((component: ComponentConfiguration) => {
-      if (!searchCategories[component.category]) {
-        searchCategories[component.category] = [];
-      }
-      searchCategories[component.category].push(component);
+  const categories = useMemo<ComponentCategory[]>(() => {
+    const grouped: Record<string, ComponentConfiguration[]> = searching
+      ? searchComponents(searchQuery).reduce<Record<string, ComponentConfiguration[]>>((acc, component) => {
+          (acc[component.category] ||= []).push(component);
+          return acc;
+        }, {})
+      : getComponentsByCategory();
+    return Object.entries(grouped)
+      .filter(([, components]) => components.length > 0)
+      .map(([id, components]) => ({ id, name: CATEGORIES[id] ?? humanize(id), icon: '', components }));
+  }, [getComponentsByCategory, searchComponents, searchQuery, searching]);
+
+  const zoneKinds = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return Object.keys(ZONE_KINDS).filter(
+      (kind) => !query || ZONE_KINDS[kind].label.toLowerCase().includes(query) || 'zone trust boundary'.includes(query)
+    );
+  }, [searchQuery]);
+
+  const total = useMemo(() => categories.reduce((sum, category) => sum + category.components.length, 0), [categories]);
+
+  const toggleCategory = (id: string) =>
+    setExpandedCategories((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
 
-    return Object.entries(searchCategories)
-      .map(([categoryName, components]) => ({
-        id: categoryName,
-        name: categoryName.charAt(0).toUpperCase() + categoryName.slice(1),
-        icon: '', // Icon will be rendered by getCategoryIcon function
-        components: components
-      }))
-      .filter((category: any) => category.components.length > 0);
-  }, [getComponentsByCategory, searchComponents, searchQuery]);
-
-  // Toggle category expansion
-  const toggleCategory = (categoryId: string) => {
-    const newExpanded = new Set(expandedCategories);
-    if (newExpanded.has(categoryId)) {
-      newExpanded.delete(categoryId);
-    } else {
-      newExpanded.add(categoryId);
-    }
-    setExpandedCategories(newExpanded);
-  };
-
-  // Expand all categories
-  const expandAll = () => {
-    setExpandedCategories(new Set(categories.map(cat => cat.id)));
-  };
-
-  // Collapse all categories
-  const collapseAll = () => {
-    setExpandedCategories(new Set());
-  };
-
-  // Handle component drag start
-  const handleComponentDragStart = (component: ComponentConfiguration) => {
-    setDraggedComponent(component);
-  };
-
-  // Handle drag end
-  const handleDragEnd = () => {
-    setDraggedComponent(null);
-  };
+  const allExpanded = categories.length > 0 && categories.every((category) => expandedCategories.has(category.id));
 
   return (
-    <div 
-      className={`w-80 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border-r border-slate-800 flex flex-col h-full shadow-2xl ${className}`}
-      onDragEnd={handleDragEnd}
-    >
-      {/* Header */}
-      <div className="p-5 border-b border-slate-800/50 bg-slate-900/80 backdrop-blur-sm">
-        <div className="flex items-center gap-3 mb-4">
-          <FiLayers className="w-6 h-6 text-cyan-400" />
-          <h2 className="text-xl font-bold text-slate-100 tracking-tight">
-            Components
-          </h2>
+    <aside className={`flex h-full w-[264px] shrink-0 flex-col border-r border-line bg-surface ${className}`}>
+      <div className="shrink-0 space-y-2.5 border-b border-line p-3">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-[13px] font-semibold text-zinc-100">Components</h2>
+          {!searching && (
+            <button
+              type="button"
+              onClick={() => setExpandedCategories(allExpanded ? new Set() : new Set([ZONE_SECTION_ID, ...categories.map((c) => c.id)]))}
+              className="rounded px-1.5 py-0.5 text-[11px] text-zinc-500 transition-colors hover:bg-white/[0.05] hover:text-zinc-200"
+            >
+              {allExpanded ? 'Collapse all' : 'Expand all'}
+            </button>
+          )}
         </div>
-        
-        {/* Search */}
-        <div className="relative mb-4">
-          <FiSearch className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-500 w-4 h-4" />
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
           <input
             type="text"
-            placeholder="Search components..."
+            placeholder="Search components…"
+            aria-label="Search components"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 bg-slate-800/70 border border-slate-700/50 rounded-lg text-slate-200 placeholder-slate-500 focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all font-medium"
+            className="h-8 w-full rounded-md border border-line-strong bg-surface-2 pl-8 pr-7 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/25"
           />
-        </div>
-        
-        {/* Controls */}
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={expandAll}
-            className="flex-1 bg-slate-800/50 border-slate-700/50 text-slate-300 hover:bg-cyan-500/10 hover:text-cyan-400 hover:border-cyan-500/50 font-semibold"
-          >
-            <FiMaximize2 className="w-3.5 h-3.5 mr-1.5" />
-            Expand
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={collapseAll}
-            className="flex-1 bg-slate-800/50 border-slate-700/50 text-slate-300 hover:bg-cyan-500/10 hover:text-cyan-400 hover:border-cyan-500/50 font-semibold"
-          >
-            <FiMinimize2 className="w-3.5 h-3.5 mr-1.5" />
-            Collapse
-          </Button>
+          {searching && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-zinc-500 hover:text-zinc-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-        {categories.length === 0 ? (
-          <div className="text-center py-12 text-slate-400">
-            <FiSearch className="w-12 h-12 mx-auto mb-3 text-slate-600" />
-            <p className="text-slate-300 font-semibold mb-1">No components found</p>
-            {searchQuery && (
-              <p className="text-sm text-slate-500">Try a different search term</p>
-            )}
+      <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {categories.length === 0 && zoneKinds.length === 0 ? (
+          <div className="px-4 py-12 text-center">
+            <Search className="mx-auto mb-2 h-5 w-5 text-zinc-600" />
+            <p className="text-[13px] text-zinc-300">No components found</p>
+            <p className="mt-1 text-[12px] text-zinc-500">Try a different search term</p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-0.5">
+            {zoneKinds.length > 0 && (
+              <ZoneSection
+                kinds={zoneKinds}
+                isExpanded={searching || expandedCategories.has(ZONE_SECTION_ID)}
+                onToggle={() => toggleCategory(ZONE_SECTION_ID)}
+              />
+            )}
             {categories.map((category) => (
               <CategorySection
                 key={category.id}
                 category={category}
-                isExpanded={expandedCategories.has(category.id)}
+                isExpanded={searching || expandedCategories.has(category.id)}
                 onToggle={() => toggleCategory(category.id)}
-                onComponentDragStart={handleComponentDragStart}
               />
             ))}
           </div>
         )}
       </div>
 
-      {/* Footer with drag hint */}
-      <div className="p-4 border-t border-slate-800/50 bg-slate-900/80 backdrop-blur-sm">
-        <div className="text-xs text-slate-400 text-center font-medium">
-          {draggedComponent ? (
-            <div className="flex items-center justify-center gap-2 text-cyan-400">
-              <div className="w-2 h-2 bg-cyan-400 rounded-full animate-pulse shadow-lg shadow-cyan-400/50"></div>
-              <span className="font-semibold">Dragging {draggedComponent.component_type}</span>
-            </div>
-          ) : (
-            <span className="text-slate-500">Drag components to canvas to build architecture</span>
-          )}
-        </div>
+      <div className="shrink-0 border-t border-line px-4 py-2.5 text-[11px] text-zinc-500">
+        {searching ? `${total} matching` : `${total} components`} · drag onto the canvas
       </div>
-    </div>
+    </aside>
   );
 };

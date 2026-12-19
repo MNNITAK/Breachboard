@@ -1,217 +1,163 @@
 /**
  * API Route: Attack Simulations
- * Handles CRUD operations for attack simulation data
+ * CRUD for attack simulation records. Persistence is optional: without
+ * MONGO_URI every handler answers 503.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { connectToDatabase } from '../../../lib/dbConnection';
+import { resolveUserId } from '../../../lib/currentUser';
+import AttackSimulation from '../../../lib/models/AttackSimulation';
+import {
+  errorResponse,
+  isPlainObject,
+  parseEnum,
+  parseId,
+  parseJsonObject,
+  parsePagination,
+  requireObject,
+  RequestError,
+  toParameterList,
+} from '../../../lib/routeHelpers';
 
-// Import MongoDB models
-const AttackSimulation = require('../../../lib/models/AttackSimulation');
+const SIMULATION_STATUSES = [
+  'configured',
+  'validating',
+  'validated',
+  'generating_suggestion',
+  'completed',
+  'failed',
+] as const;
+const USER_DECISIONS = ['accepted', 'rejected'] as const;
 
 /**
- * GET /api/attacks - Get user's attack simulations
+ * GET /api/attacks - List a user's attack simulations
  * Query params: user_id, limit, offset, status
  */
 export async function GET(request: NextRequest) {
   try {
-    await connectToDatabase();
-    
     const { searchParams } = new URL(request.url);
-    const user_id = searchParams.get('user_id') || 'sample_user_123';
-    const limit = parseInt(searchParams.get('limit') || '20');
-    const offset = parseInt(searchParams.get('offset') || '0');
-    const status = searchParams.get('status');
-    
-    let query: any = { user_id };
-    if (status) {
-      query.attack_status = status;
-    }
-    
-    const attacks = await AttackSimulation.find(query)
-      .limit(limit)
+    const userId = await resolveUserId(searchParams.get('user_id'));
+    const { limit, offset } = parsePagination(searchParams);
+    const status = parseEnum(searchParams.get('status'), SIMULATION_STATUSES, 'status');
+
+    await connectToDatabase();
+    const attacks = await AttackSimulation.find({
+      user_id: userId,
+      ...(status ? { simulation_status: status } : {}),
+    })
+      .sort({ created_at: -1 })
       .skip(offset)
-      .sort({ initiated_at: -1 });
-    
-    return NextResponse.json({
-      success: true,
-      data: attacks,
-      count: attacks.length
-    });
-    
+      .limit(limit)
+      .lean();
+
+    return NextResponse.json({ success: true, data: attacks, count: attacks.length });
   } catch (error) {
-    console.error('Error fetching attacks:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to fetch attacks' },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Failed to fetch attacks');
   }
 }
 
 /**
- * POST /api/attacks - Save new attack simulation
+ * POST /api/attacks - Record a configured attack against an architecture
  */
 export async function POST(request: NextRequest) {
   try {
-    await connectToDatabase();
-    
-    const body = await request.json();
-    const {
-      user_id = 'sample_user_123',
-      configured_attack,
-      target_architecture,
-      attack_configuration
-    } = body;
-    
-    // Validate required fields
-    if (!configured_attack || !target_architecture) {
-      return NextResponse.json(
-        { success: false, error: 'Attack configuration and target architecture are required' },
-        { status: 400 }
-      );
-    }
-    
-    // Create new attack simulation document
-    const attackSimulation = new AttackSimulation({
-      user_id,
-      configured_attack,
-      target_architecture,
-      attack_configuration: attack_configuration || {},
-      attack_status: 'initiated'
-    });
-    
-    const savedAttack = await attackSimulation.save();
-    
-    return NextResponse.json({
-      success: true,
-      data: savedAttack,
-      message: 'Attack simulation saved successfully'
-    });
-    
-  } catch (error) {
-    console.error('Error saving attack:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to save attack simulation' },
-      { status: 500 }
+    const body = await parseJsonObject(request);
+    const userId = await resolveUserId(body.user_id);
+    const configuredAttack = requireObject(body.configured_attack, 'configured_attack');
+    // `target_architecture` is the name older clients send for the same thing
+    const architecture = requireObject(
+      body.original_architecture ?? body.target_architecture,
+      'original_architecture'
     );
+
+    await connectToDatabase();
+    const saved = await new AttackSimulation({
+      user_id: userId,
+      configured_attack: {
+        ...configuredAttack,
+        parameters: toParameterList(configuredAttack.parameters),
+      },
+      original_architecture: architecture,
+      simulation_status: 'configured',
+    }).save();
+
+    return NextResponse.json(
+      {
+        success: true,
+        data: saved,
+        // Alias kept for older clients that read attack_session_id
+        attack_session_id: saved.simulation_id,
+        message: 'Attack simulation saved successfully',
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    return errorResponse(error, 'Failed to save attack simulation');
   }
 }
 
 /**
- * PUT /api/attacks - Update attack simulation status
+ * PUT /api/attacks - Update an attack simulation
  */
 export async function PUT(request: NextRequest) {
   try {
+    const body = await parseJsonObject(request);
+    const simulationId = parseId(body.simulation_id ?? body.attack_session_id, 'simulation_id');
+    const userId = await resolveUserId(body.user_id);
+    const status = parseEnum(
+      body.simulation_status ?? body.attack_status,
+      SIMULATION_STATUSES,
+      'simulation_status'
+    );
+    const decision = parseEnum(body.user_decision, USER_DECISIONS, 'user_decision');
+
     await connectToDatabase();
-    
-    const body = await request.json();
-    const {
-      attack_session_id,
-      user_id = 'sample_user_123',
-      attack_status,
-      validation_result,
-      suggested_architecture,
-      user_decision
-    } = body;
-    
-    if (!attack_session_id) {
-      return NextResponse.json(
-        { success: false, error: 'Attack session ID is required' },
-        { status: 400 }
-      );
+    const simulation = await AttackSimulation.findOne({ simulation_id: simulationId, user_id: userId });
+    if (!simulation) {
+      throw new RequestError('Attack simulation not found', 404);
     }
-    
-    // Find the attack simulation
-    const attackSimulation = await AttackSimulation.findOne({
-      attack_session_id,
-      user_id
-    });
-    
-    if (!attackSimulation) {
-      return NextResponse.json(
-        { success: false, error: 'Attack simulation not found' },
-        { status: 404 }
-      );
+
+    if (status) simulation.updateStatus(status);
+    if (isPlainObject(body.validation_result)) simulation.validation_result = body.validation_result;
+    if (isPlainObject(body.suggested_architecture)) {
+      simulation.suggested_architecture = body.suggested_architecture;
     }
-    
-    // Update fields as provided
-    if (attack_status) {
-      attackSimulation.updateStatus(attack_status);
-    }
-    
-    if (validation_result) {
-      attackSimulation.validation_result = validation_result;
-    }
-    
-    if (suggested_architecture) {
-      attackSimulation.suggested_architecture = suggested_architecture;
-    }
-    
-    if (user_decision) {
-      if (user_decision === 'accepted') {
-        attackSimulation.acceptSuggestion();
-      } else if (user_decision === 'rejected') {
-        attackSimulation.rejectSuggestion(body.rejection_reason || 'No reason provided');
-      }
-    }
-    
-    const updatedAttack = await attackSimulation.save();
-    
+    if (decision === 'accepted') simulation.acceptSuggestion();
+    if (decision === 'rejected') simulation.rejectSuggestion();
+
+    const updated = await simulation.save();
     return NextResponse.json({
       success: true,
-      data: updatedAttack,
-      message: 'Attack simulation updated successfully'
+      data: updated,
+      message: 'Attack simulation updated successfully',
     });
-    
   } catch (error) {
-    console.error('Error updating attack:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to update attack simulation' },
-      { status: 500 }
-    );
+    return errorResponse(error, 'Failed to update attack simulation');
   }
 }
 
 /**
- * DELETE /api/attacks - Delete attack simulation
+ * DELETE /api/attacks - Delete an attack simulation
+ * Query params: simulation_id (or attack_session_id), user_id
  */
 export async function DELETE(request: NextRequest) {
   try {
-    await connectToDatabase();
-    
     const { searchParams } = new URL(request.url);
-    const attack_session_id = searchParams.get('attack_session_id');
-    const user_id = searchParams.get('user_id') || 'sample_user_123';
-    
-    if (!attack_session_id) {
-      return NextResponse.json(
-        { success: false, error: 'Attack session ID is required' },
-        { status: 400 }
-      );
-    }
-    
-    const result = await AttackSimulation.deleteOne({
-      attack_session_id,
-      user_id
-    });
-    
-    if (result.deletedCount === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Attack simulation not found' },
-        { status: 404 }
-      );
-    }
-    
-    return NextResponse.json({
-      success: true,
-      message: 'Attack simulation deleted successfully'
-    });
-    
-  } catch (error) {
-    console.error('Error deleting attack:', error);
-    return NextResponse.json(
-      { success: false, error: 'Failed to delete attack simulation' },
-      { status: 500 }
+    const simulationId = parseId(
+      searchParams.get('simulation_id') ?? searchParams.get('attack_session_id'),
+      'simulation_id'
     );
+    const userId = await resolveUserId(searchParams.get('user_id'));
+
+    await connectToDatabase();
+    const result = await AttackSimulation.deleteOne({ simulation_id: simulationId, user_id: userId });
+    if (result.deletedCount === 0) {
+      throw new RequestError('Attack simulation not found', 404);
+    }
+
+    return NextResponse.json({ success: true, message: 'Attack simulation deleted successfully' });
+  } catch (error) {
+    return errorResponse(error, 'Failed to delete attack simulation');
   }
 }

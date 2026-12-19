@@ -10,27 +10,19 @@ RUN apk add --no-cache \
     curl \
     bash \
     python3 \
-    py3-pip
-
-# Install Python packages for firewall management
-RUN pip3 install flask requests
+    py3-flask \
+    py3-requests
+# Flask and requests come from apk: pip refuses to install into the system
+# Python on current Alpine (PEP 668).
 
 # Create directories
 RUN mkdir -p /etc/firewall/rules \
              /var/log/firewall \
              /opt/firewall
 
-# Copy firewall configuration and scripts
-COPY rules/ /etc/firewall/rules/
-COPY scripts/ /opt/firewall/
+# Copy the firewall manager. The rules/, scripts/ and iptables-*.sh files this
+# image used to COPY were never added to the repository, so they are not copied.
 COPY firewall-manager.py /opt/firewall/
-
-# Copy vulnerable firewall rules
-COPY iptables-vulnerable.sh /opt/firewall/
-COPY iptables-secure.sh /opt/firewall/
-
-# Make scripts executable
-RUN chmod +x /opt/firewall/*.sh
 RUN chmod +x /opt/firewall/*.py
 
 # Expose management port

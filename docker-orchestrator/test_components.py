@@ -6,7 +6,11 @@ Test individual components without full orchestration
 
 import docker
 import logging
+import os
 import time
+
+# Loopback only by default: these images are vulnerable on purpose.
+BIND_HOST = os.environ.get('LAB_BIND_HOST', '127.0.0.1')
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -39,7 +43,7 @@ def test_web_server():
         container = client.containers.run(
             "insightx/test-nginx",
             name="test_web_server",
-            ports={'80/tcp': 8080},
+            ports={'80/tcp': (BIND_HOST, 8080)},
             detach=True,
             remove=True  # Auto-remove when stopped
         )
@@ -113,7 +117,7 @@ def test_database():
                 'MYSQL_ROOT_PASSWORD': 'admin123',
                 'MYSQL_DATABASE': 'testdb'
             },
-            ports={'3306/tcp': 3307},
+            ports={'3306/tcp': (BIND_HOST, 3307)},
             detach=True,
             remove=True
         )

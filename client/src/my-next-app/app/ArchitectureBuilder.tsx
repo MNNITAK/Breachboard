@@ -4,33 +4,52 @@
  */
 
 'use client';
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { Node, Edge } from 'reactflow';
 import { ComponentSidebar } from './components/flow/ComponentSidebar';
 import { FlowCanvasWrapper } from './components/flow/FlowCanvas';
 import { AttackSimulationModal } from './components/AttackSimulationModal';
+import { AccountMenu } from './components/auth/AccountMenu';
 import { ComparisonView } from './components/ComparisonView';
-import { ArchitectureVersioning } from './components/ArchitectureVersioning';
+import { ArchitectureVersioning, ArchitectureVersion } from './components/ArchitectureVersioning';
 import { HealingModal, HealingResult } from './components/healing/HealingModal';
 import { HealingComparisonView } from './components/healing/HealingComparisonView';
-import { AISuggestionModal } from './components/ai-suggestion/AISuggestionModal';
+import { AISuggestionModal, GeneratedArchitecture } from './components/ai-suggestion/AISuggestionModal';
 import { TemplateGalleryModal } from './components/templates/TemplateGalleryModal';
 import { SecurityDashboard } from './components/SecurityDashboard';
 import DatabaseTestPanel from './components/DatabaseTestPanel';
 import EnhancedConnectionModal from './components/flow/EnhancedConnectionModal';
 import { ArchitectureTemplate } from './utils/architectureTemplates';
 import { Button } from './components/ui/button';
-import { CustomNodeData, CustomEdgeData, Architecture, ArchitectureMetadata } from './types';
+import { Modal } from './components/ui/modal';
+import {
+  BookOpen, Bug, CheckCircle2, ChevronRight, Crosshair, Download, FolderOpen, History, LayoutTemplate,
+  Loader2, MousePointerClick, Pencil, RotateCcw, Save, Settings2, ShieldCheck, ShieldHalf, ShieldPlus,
+  Sparkles, Trash2, TriangleAlert, type LucideIcon,
+} from 'lucide-react';
+import { categoryColor, componentIcon, humanize, typeLabel } from './utils/componentVisuals';
+import { ConfirmDialog, NoticeStack, useNotices } from './components/ui/notice';
+import {
+  CustomNodeData,
+  CustomEdgeData,
+  ArchitectureMetadata,
+  EnhancedConnectionConfig,
+} from './types';
 import { ConfiguredAttack, SuggestedArchitecture } from './types/attack';
 import { useArchitectureStorage } from './utils/architectureStorage';
-import { attackStorage } from './utils/attackStorage';
-// VM Attack Integration - Simple VM attack modal (no Docker sandbox)
 import VMAttackModal from './components/VMAttackModal';
 import { agentService } from './utils/agentService';
 import { getComponentByType } from './utils/componentRegistry';
-// Removed complex VirtualSandboxModal - using simple VMAttackModal instead
+import { backendArchitectureToFlow, flowToArchitecture } from './utils/architectureConversion';
+import { isZoneNode, zonesFirst } from './utils/zones';
+import { getProtocol } from './catalog/protocols';
+import { errorMessage } from './config/api';
 import CaseStudyAnalysisModal from './components/case-study/CaseStudyAnalysisModal';
 
+const subscribeToNothing = () => () => {};
+
+type FlowNode = Node<CustomNodeData>;
+type FlowEdge = Edge<CustomEdgeData>;
 
 /**
  * Main application toolbar
@@ -46,12 +65,48 @@ interface ToolbarProps {
   onTemplates: () => void;
   onVersionHistory: () => void;
   onSecurityDashboard: () => void;
-  onVirtualSandbox: () => void;
+  onVMAttack: () => void;
   onCaseStudyAnalysis: () => void;
   hasNodes: boolean;
   architectureName: string;
   onArchitectureNameChange: (name: string) => void;
 }
+
+// Labels give way to icons (with tooltips) as the window narrows, least-used first.
+const COLLAPSE_CLASSES = {
+  never: '',
+  xl: 'sr-only xl:not-sr-only',
+  '2xl': 'sr-only 2xl:not-sr-only',
+  wide: 'sr-only min-[1880px]:not-sr-only',
+} as const;
+
+/** One toolbar action: icon always, label hidden on narrow screens (still read by screen readers). */
+const ToolbarButton: React.FC<{
+  icon: LucideIcon;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  variant?: 'ghost' | 'secondary' | 'primary';
+  iconClassName?: string;
+  collapse?: 'xl' | '2xl' | 'wide' | 'never';
+  hint?: string;
+}> = ({ icon: Icon, label, onClick, disabled, variant = 'ghost', iconClassName, collapse = '2xl', hint }) => (
+  <Button
+    variant={variant}
+    size="sm"
+    onClick={onClick}
+    disabled={disabled}
+    title={hint ?? label}
+    className={variant === 'ghost' ? 'text-zinc-300' : undefined}
+  >
+    <Icon className={`h-4 w-4 ${iconClassName ?? ''}`} />
+    <span className={COLLAPSE_CLASSES[collapse]}>
+      {label}
+    </span>
+  </Button>
+);
+
+const ToolbarDivider = () => <div className="mx-1 h-5 w-px bg-line-strong" aria-hidden />;
 
 const Toolbar: React.FC<ToolbarProps> = ({
   onSave,
@@ -64,529 +119,405 @@ const Toolbar: React.FC<ToolbarProps> = ({
   onTemplates,
   onVersionHistory,
   onSecurityDashboard,
-  onVirtualSandbox,
+  onVMAttack,
   onCaseStudyAnalysis,
   hasNodes,
   architectureName,
   onArchitectureNameChange
 }) => {
+  const needsNodes = hasNodes ? undefined : 'Add components to the canvas first';
   return (
-    <div className="h-16 bg-gray-900/95 backdrop-blur-sm border-b border-gray-700 flex items-center justify-between px-6 shadow-lg">
-      <div className="flex items-center gap-4">
-        <h1 className="text-xl font-bold text-white">InsightX Architecture Builder</h1>
-        <div className="h-6 w-px bg-gray-600"></div>
+    <header className="relative z-20 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-3">
+      {/* Brand */}
+      <div className="flex shrink-0 items-center gap-2.5 pl-1 pr-2">
+        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent shadow-[0_0_0_1px_rgb(255_255_255/0.12)_inset]">
+          <ShieldHalf className="h-[18px] w-[18px] text-white" strokeWidth={2.25} />
+        </div>
+        <div className="hidden leading-tight lg:block">
+          <div className="text-[14px] font-semibold tracking-tight text-zinc-50">InsightX</div>
+          <div className="text-[11px] text-zinc-500">Security architecture studio</div>
+        </div>
+      </div>
+
+      <ToolbarDivider />
+
+      {/* Architecture name */}
+      <label className="group flex min-w-0 items-center gap-2 rounded-md px-2 py-1 transition-colors focus-within:bg-surface-2 hover:bg-surface-2">
+        <Pencil className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-hover:text-zinc-300" />
         <input
           type="text"
           value={architectureName}
           onChange={(e) => onArchitectureNameChange(e.target.value)}
-          placeholder="Architecture Name"
-          className="px-3 py-1 bg-gray-800 border border-gray-600 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent text-white placeholder-gray-400"
+          placeholder="Untitled architecture"
+          aria-label="Architecture name"
+          className="w-44 min-w-0 bg-transparent text-[13px] font-medium text-zinc-100 placeholder:text-zinc-500 focus:outline-none xl:w-56"
         />
+      </label>
+
+      <div className="ml-auto flex items-center gap-0.5">
+        <ToolbarButton icon={FolderOpen} label="Load" collapse="wide" onClick={onLoad} />
+        <ToolbarButton icon={Save} label="Save" collapse="wide" onClick={onSave} disabled={!hasNodes} hint={needsNodes ?? 'Save'} />
+        <ToolbarButton icon={Download} label="Export" collapse="wide" onClick={onExport} disabled={!hasNodes} hint={needsNodes ?? 'Export as JSON'} />
+        <ToolbarButton icon={History} label="Versions" collapse="wide" onClick={onVersionHistory} />
+
+        <ToolbarDivider />
+
+        <ToolbarButton icon={LayoutTemplate} label="Templates" onClick={onTemplates} collapse="xl" />
+        <ToolbarButton icon={Sparkles} label="Quick Start" onClick={onAISuggestion} collapse="xl" iconClassName="text-indigo-300" />
+
+        <ToolbarDivider />
+
+        <ToolbarButton icon={Crosshair} label="Cyber Attacks" onClick={onAttackSimulation} iconClassName="text-red-300" />
+        <ToolbarButton icon={Bug} label="VM Attack Sim" onClick={onVMAttack} disabled={!hasNodes} hint={needsNodes} iconClassName="text-orange-300" />
+        <ToolbarButton icon={BookOpen} label="Case Studies" onClick={onCaseStudyAnalysis} disabled={!hasNodes} hint={needsNodes} iconClassName="text-sky-300" />
+
+        <ToolbarDivider />
+
+        <ToolbarButton icon={Trash2} label="Clear" collapse="wide" onClick={onClear} disabled={!hasNodes} hint={needsNodes ?? 'Clear the canvas'} />
       </div>
-      
-      <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onLoad}
-          className="border-gray-600 text-gray-300 hover:bg-gray-800 hover:text-white"
-        >
-          📂 Load
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onSave}
-          disabled={!hasNodes}
-          className="border-gray-600 text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-50"
-        >
-          💾 Save
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onExport}
-          disabled={!hasNodes}
-          className="border-gray-600 text-gray-300 hover:bg-gray-800 hover:text-white disabled:opacity-50"
-        >
-          📄 Export
-        </Button>
-        <div className="h-6 w-px bg-gray-600 mx-2"></div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onVersionHistory}
-          className="border-purple-600 bg-purple-600/10 text-purple-400 hover:bg-purple-600 hover:text-white"
-        >
-          📚 Versions
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onAISuggestion}
-          className="border-purple-600 bg-purple-600/10 text-purple-400 hover:bg-purple-600 hover:text-white"
-        >
-          🤖 AI Suggestion
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onTemplates}
-          className="border-cyan-600 bg-cyan-600/10 text-cyan-400 hover:bg-cyan-600 hover:text-white"
-        >
-          📐 Templates
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onSecurityDashboard}
-          disabled={!hasNodes}
-          className="border-blue-600 bg-blue-600/10 text-blue-400 hover:bg-blue-600 hover:text-white disabled:opacity-50"
-        >
-          🔒 Security Analysis
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onAttackSimulation}
-          className="border-red-600 bg-red-600/10 text-red-400 hover:bg-red-600 hover:text-white"
-        >
-          ⚡ Cyber Attacks
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onVirtualSandbox}
-          disabled={!hasNodes}
-          className="border-orange-600 bg-orange-600/10 text-orange-400 hover:bg-orange-600 hover:text-white disabled:opacity-50"
-        >
-          🎯 VM Attack Sim
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
+
+      <div className="flex items-center gap-2 pl-1">
+        <ToolbarButton
+          icon={ShieldPlus}
+          label="Heal Architecture"
+          variant="secondary"
           onClick={onHeal}
           disabled={!hasNodes}
-          className="border-green-600 bg-green-600/10 text-green-400 hover:bg-green-600 hover:text-white disabled:opacity-50"
-        >
-          🩹 Heal Architecture
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onVirtualSandbox}
+          hint={needsNodes ?? 'Propose a hardened version of this architecture'}
+          iconClassName="text-emerald-300"
+          collapse="xl"
+        />
+        <ToolbarButton
+          icon={ShieldCheck}
+          label="Security Analysis"
+          variant="primary"
+          onClick={onSecurityDashboard}
           disabled={!hasNodes}
-          className="border-purple-600 bg-purple-600/10 text-purple-400 hover:bg-purple-600 hover:text-white disabled:opacity-50"
-        >
-          🚀 Virtual Sandbox
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onCaseStudyAnalysis}
-          disabled={!hasNodes}
-          className="border-orange-600 bg-orange-600/10 text-orange-400 hover:bg-orange-600 hover:text-white disabled:opacity-50"
-        >
-          📊 Case Studies
-        </Button>
-        <div className="h-6 w-px bg-gray-600 mx-2"></div>
-        <Button
-          variant="destructive"
-          size="sm"
-          onClick={onClear}
-          disabled={!hasNodes}
-          className="bg-red-600 hover:bg-red-700 text-white disabled:opacity-50"
-        >
-          🗑️ Clear
-        </Button>
+          hint={needsNodes ?? 'Run OWASP, STRIDE and MITRE analysis'}
+          collapse="never"
+        />
+        <AccountMenu />
       </div>
-    </div>
+    </header>
   );
 };
 
 /**
  * Property field component for rendering different input types
  */
+type PropertyValue = unknown;
+/** A field spec from the registry: "Boolean" | "Integer" | "String" | options[] | nested object. */
+type PropertySpec = unknown;
+
 interface PropertyFieldProps {
   label: string;
-  value: any;
-  type: any;
-  onChange: (value: any) => void;
+  value: PropertyValue;
+  type: PropertySpec;
+  onChange: (value: PropertyValue) => void;
 }
 
+const inputClass =
+  'h-8 w-full rounded-md border border-line-strong bg-surface-2 px-2.5 text-[13px] text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/25';
+const fieldLabelClass = 'mb-1 block text-[12px] font-medium text-zinc-400';
+
+const asText = (value: PropertyValue): string =>
+  typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+
 const PropertyField: React.FC<PropertyFieldProps> = ({ label, value, type, onChange }) => {
-  // Handle different value types
   if (typeof type === 'string') {
     if (type === 'Boolean') {
+      const checked = Boolean(value);
       return (
-        <div>
-          <label className="flex items-center">
-            <input
-              type="checkbox"
-              checked={Boolean(value)}
-              onChange={(e) => onChange(e.target.checked)}
-              className="mr-2 text-blue-500 bg-gray-700 border-gray-600 rounded focus:ring-blue-500"
+        <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
+          <span className="text-[13px] text-zinc-300">{label}</span>
+          <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+          <span
+            aria-hidden
+            className={`relative h-[18px] w-8 shrink-0 rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent ${
+              checked ? 'bg-accent' : 'bg-white/[0.12]'
+            }`}
+          >
+            <span
+              className={`absolute top-[2px] h-[14px] w-[14px] rounded-full bg-white shadow transition-transform ${
+                checked ? 'translate-x-[16px]' : 'translate-x-[2px]'
+              }`}
             />
-            <span className="text-sm text-gray-300">{label}</span>
-          </label>
-        </div>
+          </span>
+        </label>
       );
     }
-    
+
     if (type === 'Integer') {
       return (
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-1">
-            {label}
-          </label>
+          <label className={fieldLabelClass}>{label}</label>
           <input
             type="number"
-            value={value || ''}
-            onChange={(e) => onChange(parseInt(e.target.value) || '')}
-            className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent text-white placeholder-gray-400"
+            value={asText(value)}
+            onChange={(e) => {
+              const parsed = parseInt(e.target.value, 10);
+              onChange(Number.isNaN(parsed) ? '' : parsed);
+            }}
+            className={`${inputClass} font-mono tabular-nums`}
           />
         </div>
       );
     }
-    
-    // Default to string input
+
     return (
       <div>
-        <label className="block text-sm font-medium text-gray-300 mb-1">
-          {label}
-        </label>
-        <input
-          type="text"
-          value={value || ''}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent text-white placeholder-gray-400"
-        />
+        <label className={fieldLabelClass}>{label}</label>
+        <input type="text" value={asText(value)} onChange={(e) => onChange(e.target.value)} className={inputClass} />
       </div>
     );
   }
-  
-  // Handle array options (dropdown)
+
   if (Array.isArray(type)) {
     return (
       <div>
-        <label className="block text-sm font-medium text-gray-300 mb-1">
-          {label}
-        </label>
-        <select
-          value={value || ''}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent text-white"
-        >
-          <option value="">Select {label}</option>
+        <label className={fieldLabelClass}>{label}</label>
+        <select value={asText(value)} onChange={(e) => onChange(e.target.value)} className={inputClass}>
+          <option value="">Select {label.toLowerCase()}</option>
           {type.map((option) => (
-            <option key={option} value={option}>
-              {option}
+            <option key={String(option)} value={String(option)}>
+              {String(option)}
             </option>
           ))}
         </select>
       </div>
     );
   }
-  
-  // Handle object types (render as JSON for now)
-  if (typeof type === 'object') {
+
+  if (type && typeof type === 'object') {
     return (
       <div>
-        <label className="block text-sm font-medium text-gray-300 mb-1">
-          {label} (Complex Object)
+        <label className={fieldLabelClass}>
+          {label} <span className="font-normal text-zinc-500">(JSON)</span>
         </label>
         <textarea
-          value={typeof value === 'object' ? JSON.stringify(value, null, 2) : value || ''}
+          value={value && typeof value === 'object' ? JSON.stringify(value, null, 2) : asText(value)}
           onChange={(e) => {
             try {
-              const parsed = JSON.parse(e.target.value);
-              onChange(parsed);
+              onChange(JSON.parse(e.target.value));
             } catch {
               onChange(e.target.value);
             }
           }}
           rows={3}
-          className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-xs text-white placeholder-gray-400"
+          className={`${inputClass} h-auto py-1.5 font-mono text-xs`}
         />
       </div>
     );
   }
-  
+
   return null;
 };
 
+const titleCase = (key: string) => key.replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+
+const panelClass = 'flex w-[300px] shrink-0 flex-col border-l border-line bg-surface';
+
 /**
- * Properties panel for selected nodes/edges
+ * Properties panel for the selected node.
+ * Connections are configured in the Enhanced Connection modal instead.
  */
 interface PropertiesPanelProps {
-  selectedNode: Node<CustomNodeData> | null;
-  selectedEdge: Edge<CustomEdgeData> | null;
-  onPropertyUpdate: (id: string, updates: Record<string, any>) => void;
+  selectedNode: FlowNode | null;
+  onPropertyUpdate: (id: string, updates: Partial<CustomNodeData>) => void;
 }
 
-const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
-  selectedNode,
-  selectedEdge,
-  onPropertyUpdate
-}) => {
-  // Local form state for node properties
-  const [formData, setFormData] = useState<Record<string, any>>({});
+const PanelHeader: React.FC<{ title: string; subtitle?: string }> = ({ title, subtitle }) => (
+  <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-4">
+    <Settings2 className="h-4 w-4 text-zinc-500" />
+    <h3 className="truncate text-[13px] font-semibold text-zinc-100">{title}</h3>
+    {subtitle && <span className="ml-auto truncate text-[11px] text-zinc-500">{subtitle}</span>}
+  </div>
+);
+
+const PropertiesPanel: React.FC<PropertiesPanelProps> = ({ selectedNode, onPropertyUpdate }) => {
+  if (!selectedNode) {
+    return (
+      <aside className={panelClass}>
+        <PanelHeader title="Properties" />
+        <div className="flex flex-1 flex-col items-center justify-center px-8 pb-16 text-center">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] ring-1 ring-line">
+            <MousePointerClick className="h-5 w-5 text-zinc-400" />
+          </div>
+          <p className="text-[13px] font-medium text-zinc-300">Nothing selected</p>
+          <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
+            Select a component to edit its properties, or a connection to configure it.
+          </p>
+          <div className="mt-5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+            <kbd className="rounded border border-line-strong bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">Del</kbd>
+            removes the selection
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // Keyed by node id so the form state resets when a different node is selected.
+  return (
+    <NodePropertiesForm key={selectedNode.id} node={selectedNode} onPropertyUpdate={onPropertyUpdate} />
+  );
+};
+
+interface NodePropertiesFormProps {
+  node: FlowNode;
+  onPropertyUpdate: (id: string, updates: Partial<CustomNodeData>) => void;
+}
+
+const NodePropertiesForm: React.FC<NodePropertiesFormProps> = ({ node, onPropertyUpdate }) => {
+  const [formData, setFormData] = useState<Record<string, PropertyValue>>(
+    () => ({ ...(node.data.properties ?? {}), configured: node.data.configured ?? false })
+  );
+  const [savedData, setSavedData] = useState(formData);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [openSections, setOpenSections] = useState<Set<string>>(() => new Set(['basic']));
 
-  // Local form state for edge properties
-  const [edgeFormData, setEdgeFormData] = useState<Record<string, any>>({});
-  const [edgeHasUnsavedChanges, setEdgeHasUnsavedChanges] = useState(false);
-
-  // Initialize form data when selectedNode changes
-  React.useEffect(() => {
-    if (selectedNode) {
-      setFormData(selectedNode.data.properties || {});
-      setHasUnsavedChanges(false);
-    }
-  }, [selectedNode?.id]); // Only reset when node ID changes
-
-  // Initialize edge form data when selectedEdge changes
-  React.useEffect(() => {
-    if (selectedEdge) {
-      setEdgeFormData(selectedEdge.data || {});
-      setEdgeHasUnsavedChanges(false);
-    }
-  }, [selectedEdge?.id]);
-
-  // Handle form field changes
-  const handleFormChange = (key: string, value: any) => {
-    setFormData(prev => ({
-      ...prev,
-      [key]: value
-    }));
+  const handleFormChange = (key: string, value: PropertyValue) => {
+    setFormData((prev) => ({ ...prev, [key]: value }));
     setHasUnsavedChanges(true);
+    setJustSaved(false);
   };
 
-  // Save configuration to node
   const handleSaveConfiguration = () => {
-    if (selectedNode) {
-      onPropertyUpdate(selectedNode.id, {
-        properties: formData
-      });
-      setHasUnsavedChanges(false);
-    }
+    const { configured, ...properties } = formData;
+    onPropertyUpdate(node.id, { properties, configured: Boolean(configured) });
+    setSavedData(formData);
+    setHasUnsavedChanges(false);
+    setJustSaved(true);
   };
 
-  // Reset form to current node properties
   const handleResetForm = () => {
-    if (selectedNode) {
-      setFormData(selectedNode.data.properties || {});
-      setHasUnsavedChanges(false);
-    }
+    setFormData(savedData);
+    setHasUnsavedChanges(false);
   };
-  if (!selectedNode && !selectedEdge) {
+
+  const toggleSection = (name: string) =>
+    setOpenSections((current) => {
+      const next = new Set(current);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+
+  const component = getComponentByType(node.data.component_type);
+  if (!component) {
     return (
-      <div className="w-80 bg-gray-900/95 backdrop-blur-sm border-l border-gray-700 p-4">
-        <h3 className="text-lg font-semibold text-white mb-4">Properties</h3>
-        <div className="text-center py-8 text-gray-400">
-          <div className="text-3xl mb-2">⚙️</div>
-          <p>Select a component or connection to view its properties</p>
+      <aside className={panelClass}>
+        <PanelHeader title="Properties" />
+        <div className="p-4">
+          <div className="text-[13px] font-medium text-zinc-200">{node.data.name}</div>
+          <div className="mt-2 flex gap-2 rounded-lg border border-amber-400/25 bg-amber-500/[0.07] px-3 py-2.5 text-[12px] text-amber-200">
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              &quot;{node.data.component_type}&quot; is not in the component library, so it has no configurable properties.
+            </span>
+          </div>
         </div>
-      </div>
+      </aside>
     );
   }
 
-  if (selectedNode) {
-    const component = getComponentByType(selectedNode.data.component_type);
-    if (!component) {
-      return (
-        <div className="w-80 bg-gray-900/95 backdrop-blur-sm border-l border-gray-700 p-4">
-          <h3 className="text-lg font-semibold text-white mb-4">Properties</h3>
-          <div className="text-red-400">Component configuration not found for: {selectedNode.data.component_type}</div>
+  const icon = componentIcon(component.component_type, component.category);
+  const color = categoryColor(component.category);
+  const sections = Object.entries(component.configurations);
+
+  return (
+    <aside className={panelClass}>
+      <PanelHeader title={`${titleCase(node.data.component_type)} Properties`} />
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Identity */}
+        <div className="flex gap-3 border-b border-line p-4">
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ring-1 ${color.tile}`}>
+            {React.createElement(icon, { className: `h-5 w-5 ${color.text}` })}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[13px] font-semibold text-zinc-50">{node.data.name || typeLabel(component.component_type)}</div>
+            <div className="mt-0.5 text-[12px] leading-snug text-zinc-400">{component.description}</div>
+            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: color.hex }} />
+              {humanize(component.category)}
+            </div>
+          </div>
         </div>
-      );
-    }
 
-    return (
-      <div className="w-80 bg-gray-900/95 backdrop-blur-sm border-l border-gray-700 p-4 overflow-y-auto max-h-full">
-        <h3 className="text-lg font-semibold text-white mb-4">
-          {selectedNode.data.component_type.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())} Properties
-        </h3>
-        
-        <div className="space-y-6">
-          {/* Component Icon and Type */}
-          <div className="flex items-center gap-3 p-3 bg-gray-800/50 rounded-lg border border-gray-700">
-            <div className="text-2xl">{component.icon}</div>
-            <div>
-              <div className="font-medium text-white">{selectedNode.data.name || selectedNode.data.component_type}</div>
-              <div className="text-sm text-gray-400">{component.description}</div>
-              <div className="text-xs text-gray-500 mt-1">Category: {component.category}</div>
-            </div>
-          </div>
-
-          {/* Dynamic Configuration Sections */}
-          {Object.entries(component.configurations).map(([sectionName, sectionConfig]) => (
-            <div key={sectionName} className="border-t border-gray-700 pt-4">
-              <h4 className="font-medium text-white mb-3 flex items-center">
-                <span className="text-sm bg-blue-600/80 text-blue-100 px-2 py-1 rounded mr-2">
-                  {sectionName.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-                </span>
-              </h4>
-              <div className="space-y-3 pl-2">
-                {Object.entries(sectionConfig as Record<string, any>).map(([propertyKey, propertyType]) => {
-                  const formFieldKey = `${sectionName}.${propertyKey}`;
-                  const currentValue = formData[formFieldKey] || formData[propertyKey] || '';
-                  
-                  return (
-                    <PropertyField
-                      key={formFieldKey}
-                      label={propertyKey.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
-                      value={currentValue}
-                      type={propertyType}
-                      onChange={(value) => handleFormChange(formFieldKey, value)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-
-          {/* Node Status */}
-          <div className="border-t pt-4">
-            <h4 className="font-medium text-gray-900 mb-3">Node Status</h4>
-            <div>
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  checked={formData.configured || false}
-                  onChange={(e) => handleFormChange('configured', e.target.checked)}
-                  className="mr-2"
-                />
-                <span className="text-sm text-gray-700">Mark as Configured</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Save/Reset Configuration Buttons */}
-          <div className="border-t pt-4 space-y-3">
-            <div className="flex gap-2">
-              <Button
-                onClick={handleSaveConfiguration}
-                disabled={!hasUnsavedChanges}
-                className={`flex-1 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-                  hasUnsavedChanges 
-                    ? 'bg-blue-600 hover:bg-blue-700 text-white' 
-                    : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                }`}
+        {/* Configuration sections */}
+        {sections.map(([sectionName, sectionConfig]) => {
+          const open = openSections.has(sectionName);
+          const fields = Object.entries(sectionConfig as Record<string, PropertySpec>);
+          return (
+            <section key={sectionName} className="border-b border-line">
+              <button
+                type="button"
+                onClick={() => toggleSection(sectionName)}
+                aria-expanded={open}
+                className="flex w-full items-center gap-2 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.02]"
               >
-                💾 Save Configuration
-              </Button>
-              <Button
-                onClick={handleResetForm}
-                disabled={!hasUnsavedChanges}
-                variant="outline"
-                className={`px-3 py-2 rounded-md text-sm transition-colors ${
-                  hasUnsavedChanges 
-                    ? 'border-gray-300 text-gray-700 hover:bg-gray-50' 
-                    : 'border-gray-200 text-gray-400 cursor-not-allowed'
-                }`}
-              >
-                ↺
-              </Button>
-            </div>
-            
-            {hasUnsavedChanges && (
-              <div className="text-xs text-amber-600 bg-amber-50 p-2 rounded border border-amber-200">
-                ⚠️ You have unsaved changes. Click "Save Configuration" to apply them.
-              </div>
-            )}
-            
-            {!hasUnsavedChanges && selectedNode?.data.properties && Object.keys(selectedNode.data.properties).length > 0 && (
-              <div className="text-xs text-green-600 bg-green-50 p-2 rounded border border-green-200">
-                ✅ Configuration saved successfully!
-              </div>
-            )}
-          </div>
+                <ChevronRight className={`h-3.5 w-3.5 text-zinc-500 transition-transform ${open ? 'rotate-90' : ''}`} />
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">{titleCase(sectionName)}</span>
+                <span className="ml-auto text-[11px] tabular-nums text-zinc-600">{fields.length}</span>
+              </button>
+              {open && (
+                <div className="space-y-3 px-4 pb-4 pt-1">
+                  {fields.map(([propertyKey, propertyType]) => {
+                    const formFieldKey = `${sectionName}.${propertyKey}`;
+                    const currentValue = formData[formFieldKey] ?? formData[propertyKey] ?? '';
+                    return (
+                      <PropertyField
+                        key={formFieldKey}
+                        label={titleCase(propertyKey)}
+                        value={currentValue}
+                        type={propertyType}
+                        onChange={(value) => handleFormChange(formFieldKey, value)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })}
+
+        <div className="p-4">
+          <PropertyField
+            label="Mark as configured"
+            value={formData.configured}
+            type="Boolean"
+            onChange={(value) => handleFormChange('configured', value)}
+          />
         </div>
       </div>
-    );
-  }
 
-  if (selectedEdge) {
-    // Handle edge form changes
-    const handleEdgeFormChange = (key: string, value: any) => {
-      setEdgeFormData(prev => ({
-        ...prev,
-        [key]: value
-      }));
-      setEdgeHasUnsavedChanges(true);
-    };
-
-    // Save edge configuration
-    const handleSaveEdgeConfiguration = () => {
-      if (selectedEdge) {
-        onPropertyUpdate(selectedEdge.id, edgeFormData);
-        setEdgeHasUnsavedChanges(false);
-      }
-    };
-
-    return (
-      <div className="w-80 bg-white border-l border-gray-200 p-4">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">
-          Connection Properties
-        </h3>
-        
-        <div className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Connection Type
-            </label>
-            <select
-              value={edgeFormData.type || 'network'}
-              onChange={(e) => handleEdgeFormChange('type', e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            >
-              <option value="network">Network</option>
-              <option value="database_connection">Database Connection</option>
-              <option value="api_call">API Call</option>
-              <option value="data_flow">Data Flow</option>
-              <option value="authentication">Authentication</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="flex items-center">
-              <input
-                type="checkbox"
-                checked={edgeFormData.encrypted || false}
-                onChange={(e) => handleEdgeFormChange('encrypted', e.target.checked)}
-                className="mr-2"
-              />
-              <span className="text-sm text-gray-700">Encrypted</span>
-            </label>
-          </div>
-
-          {/* Save Edge Configuration Button */}
-          <div className="border-t pt-4 space-y-3">
-            <Button
-              onClick={handleSaveEdgeConfiguration}
-              disabled={!edgeHasUnsavedChanges}
-              className={`w-full px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-                edgeHasUnsavedChanges 
-                  ? 'bg-blue-600 hover:bg-blue-700 text-white' 
-                  : 'bg-gray-100 text-gray-400 cursor-not-allowed'
-              }`}
-            >
-              💾 Save Connection
-            </Button>
-            
-            {edgeHasUnsavedChanges && (
-              <div className="text-xs text-amber-600 bg-amber-50 p-2 rounded border border-amber-200">
-                ⚠️ You have unsaved changes. Click "Save Connection" to apply them.
-              </div>
-            )}
-          </div>
+      {/* Sticky actions */}
+      <div className="shrink-0 space-y-2 border-t border-line bg-surface p-3">
+        {hasUnsavedChanges && <p className="px-0.5 text-[11px] text-amber-300">Unsaved changes</p>}
+        {justSaved && !hasUnsavedChanges && (
+          <p className="flex items-center gap-1.5 px-0.5 text-[11px] text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" /> Configuration saved.
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button onClick={handleSaveConfiguration} disabled={!hasUnsavedChanges} size="sm" className="flex-1">
+            Save Configuration
+          </Button>
+          <Button
+            onClick={handleResetForm}
+            disabled={!hasUnsavedChanges}
+            variant="secondary"
+            size="icon-sm"
+            aria-label="Discard unsaved changes"
+            title="Discard unsaved changes"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </Button>
         </div>
       </div>
-    );
-  }
-
-  return null;
+    </aside>
+  );
 };
 
 /**
@@ -611,177 +542,137 @@ const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
+  const levelTone: Record<string, string> = { high: 'bg-red-400', medium: 'bg-amber-400', low: 'bg-emerald-400' };
+
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-gray-900 border border-gray-700 rounded-lg shadow-2xl w-full max-w-2xl mx-4 max-h-[80vh] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-gray-700">
-          <h2 className="text-xl font-bold text-white">Load Architecture</h2>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-white transition-colors"
-          >
-            ✕
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 max-h-96 overflow-y-auto">
-          {/* Current Work Option */}
-          {hasCurrentWork && (
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-white mb-3">Current Session</h3>
-              <button
-                onClick={onReturnToCurrent}
-                className="w-full p-4 bg-blue-600 hover:bg-blue-700 rounded-lg border border-blue-500 transition-all duration-200 text-left group"
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-white font-medium">Current Canvas Work</div>
-                    <div className="text-blue-200 text-sm">Return to your current unsaved work</div>
-                  </div>
-                  <div className="text-blue-200 group-hover:text-white">
-                    🔄
-                  </div>
-                </div>
-              </button>
-            </div>
-          )}
-
-          {/* Saved Architectures */}
-          <div>
-            <h3 className="text-lg font-semibold text-white mb-3">
-              Saved Architectures ({architectures.length})
-            </h3>
-            
-            {architectures.length === 0 ? (
-              <div className="text-center py-8 text-gray-400">
-                <div className="text-4xl mb-2">📁</div>
-                <div>No saved architectures found</div>
-                <div className="text-sm mt-1">Create and save an architecture to see it here</div>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {architectures.map((arch) => (
-                  <button
-                    key={arch.id}
-                    onClick={() => onSelectArchitecture(arch.id)}
-                    className="w-full p-4 bg-gray-800 hover:bg-gray-700 rounded-lg border border-gray-600 hover:border-gray-500 transition-all duration-200 text-left group"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <div className="text-white font-medium mb-1">
-                          {arch.metadata.company_name}
-                        </div>
-                        <div className="text-gray-300 text-sm mb-2">
-                          {arch.metadata.architecture_type}
-                        </div>
-                        <div className="flex items-center gap-4 text-xs text-gray-400">
-                          <span>Created: {new Date(arch.metadata.created_at).toLocaleDateString()}</span>
-                          <span className="flex items-center gap-1">
-                            <div className={`w-2 h-2 rounded-full ${
-                              arch.metadata.security_level === 'high' ? 'bg-red-400' :
-                              arch.metadata.security_level === 'medium' ? 'bg-yellow-400' : 'bg-green-400'
-                            }`} />
-                            {arch.metadata.security_level}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="text-gray-400 group-hover:text-white ml-4">
-                        📊
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+    <Modal
+      onClose={onClose}
+      title="Load Architecture"
+      description="Open a saved architecture from this browser."
+      icon={FolderOpen}
+      size="md"
+      footer={<Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>}
+    >
+      {hasCurrentWork && (
+        <button
+          type="button"
+          onClick={onReturnToCurrent}
+          className="mb-5 flex w-full items-center gap-3 rounded-xl border border-indigo-400/40 bg-accent-soft p-3.5 text-left transition-colors hover:border-indigo-400/70"
+        >
+          <RotateCcw className="h-4 w-4 text-indigo-300" />
+          <div className="flex-1">
+            <div className="text-[13px] font-medium text-zinc-50">Current canvas work</div>
+            <div className="text-[12px] text-zinc-400">Return to your current unsaved work</div>
           </div>
-        </div>
+          <ChevronRight className="h-4 w-4 text-zinc-500" />
+        </button>
+      )}
 
-        {/* Footer */}
-        <div className="p-6 border-t border-gray-700 bg-gray-800/50">
-          <button
-            onClick={onClose}
-            className="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded-lg transition-colors"
-          >
-            Cancel
-          </button>
-        </div>
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Saved architectures</h3>
+        <span className="text-[11px] tabular-nums text-zinc-500">{architectures.length}</span>
       </div>
-    </div>
+
+      {architectures.length === 0 ? (
+        <div className="flex flex-col items-center py-10 text-center">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-white/[0.04] ring-1 ring-line">
+            <FolderOpen className="h-5 w-5 text-zinc-400" />
+          </div>
+          <p className="text-[13px] text-zinc-300">No saved architectures yet</p>
+          <p className="mt-1 text-[12px] text-zinc-500">Build something and press Save to see it here.</p>
+        </div>
+      ) : (
+        <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+          {architectures.map((arch) => (
+            <button
+              key={arch.id}
+              type="button"
+              onClick={() => onSelectArchitecture(arch.id)}
+              className="group flex w-full items-center gap-3 bg-surface-2 px-4 py-3 text-left transition-colors hover:bg-surface-3"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-medium text-zinc-100">{arch.metadata.company_name}</div>
+                <div className="mt-0.5 flex items-center gap-3 text-[12px] text-zinc-500">
+                  {arch.metadata.architecture_type && <span className="truncate">{humanize(arch.metadata.architecture_type)}</span>}
+                  <span>{new Date(arch.metadata.created_at).toLocaleDateString()}</span>
+                  {arch.metadata.security_level && (
+                    <span className="flex items-center gap-1.5 capitalize">
+                      <span className={`h-1.5 w-1.5 rounded-full ${levelTone[arch.metadata.security_level] ?? 'bg-zinc-400'}`} />
+                      {arch.metadata.security_level}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-zinc-600 transition-colors group-hover:text-zinc-300" />
+            </button>
+          ))}
+        </div>
+      )}
+    </Modal>
   );
 };
+
 export default function ArchitectureBuilder() {
-  const [nodes, setNodes] = useState<Node<CustomNodeData>[]>([]);
-  const [edges, setEdges] = useState<Edge<CustomEdgeData>[]>([]);
-  const [selectedNode, setSelectedNode] = useState<Node<CustomNodeData> | null>(null);
-  const [selectedEdge, setSelectedEdge] = useState<Edge<CustomEdgeData> | null>(null);
+  const [nodes, setNodes] = useState<FlowNode[]>([]);
+  const [edges, setEdges] = useState<FlowEdge[]>([]);
+  const [selectedNode, setSelectedNode] = useState<FlowNode | null>(null);
   const [architectureName, setArchitectureName] = useState('New Architecture');
-  
+
+  const { notices, notify, dismiss } = useNotices();
+  const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
+
   // Modal state for architecture selection
   const [isLoadModalOpen, setIsLoadModalOpen] = useState(false);
-  
+
   // Attack simulation modal state
   const [isAttackModalOpen, setIsAttackModalOpen] = useState(false);
   const [isComparisonViewOpen, setIsComparisonViewOpen] = useState(false);
   const [isAttackLoading, setIsAttackLoading] = useState(false);
   const [attackLoadingMessage, setAttackLoadingMessage] = useState('');
   const [suggestedArchitecture, setSuggestedArchitecture] = useState<SuggestedArchitecture | null>(null);
-  const [originalArchitecture, setOriginalArchitecture] = useState<{nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]} | null>(null);
-  
+  const [originalArchitecture, setOriginalArchitecture] = useState<{ nodes: FlowNode[]; edges: FlowEdge[] } | null>(null);
+
   // Healing modal state
   const [isHealingModalOpen, setIsHealingModalOpen] = useState(false);
   const [isHealingComparisonOpen, setIsHealingComparisonOpen] = useState(false);
   const [healingResult, setHealingResult] = useState<HealingResult | null>(null);
-  
-  // AI Suggestion modal state
+
   const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
-  
+
   // Template Gallery modal state
   const [isTemplateGalleryOpen, setIsTemplateGalleryOpen] = useState(false);
-  const [loadedTemplateName, setLoadedTemplateName] = useState<string | null>(null);
-  const [showTemplateBadge, setShowTemplateBadge] = useState(false);
-  
-  // Versioning modal state
+
   const [isVersioningModalOpen, setIsVersioningModalOpen] = useState(false);
-  
-  // Security Dashboard state
   const [isSecurityDashboardOpen, setIsSecurityDashboardOpen] = useState(false);
-  
-  // Virtual Sandbox modal state
-  const [isVirtualSandboxOpen, setIsVirtualSandboxOpen] = useState(false);
-  
-  // Case Study Analysis modal state
+  const [isVMAttackOpen, setIsVMAttackOpen] = useState(false);
   const [isCaseStudyAnalysisOpen, setIsCaseStudyAnalysisOpen] = useState(false);
-  
-  // Enhanced Connection Modal state
-  const [isEnhancedConnectionModalOpen, setIsEnhancedConnectionModalOpen] = useState(false);
-  const [selectedConnectionEdge, setSelectedConnectionEdge] = useState<Edge<CustomEdgeData> | null>(null);
-  
+
+  // The connection currently open in the Enhanced Connection modal
+  const [selectedConnectionEdge, setSelectedConnectionEdge] = useState<FlowEdge | null>(null);
+
   // Track current work vs loaded architecture
-  const [currentWork, setCurrentWork] = useState<{nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]} | null>(null);
+  const [currentWork, setCurrentWork] = useState<{ nodes: FlowNode[]; edges: FlowEdge[] } | null>(null);
   const [isShowingLoadedArchitecture, setIsShowingLoadedArchitecture] = useState(false);
-  
+
   // Saved architectures list (client-only)
   const [savedArchitectures, setSavedArchitectures] = useState<Array<{ id: string; metadata: ArchitectureMetadata }>>([]);
-  
-  // Client-side hydration state
-  const [isClient, setIsClient] = useState(false);
-  
-  React.useEffect(() => {
-    setIsClient(true);
-  }, []);
-  
+
+  // False during server render and hydration, true afterwards: modals that read
+  // localStorage render only on the client.
+  const isClient = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+
   const storage = useArchitectureStorage();
 
   // Handle architecture changes from canvas
-  const handleArchitectureChange = useCallback((
-    newNodes: Node<CustomNodeData>[], 
-    newEdges: Edge<CustomEdgeData>[]
-  ) => {
+  const handleArchitectureChange = useCallback((newNodes: FlowNode[], newEdges: FlowEdge[]) => {
     setNodes(newNodes);
     setEdges(newEdges);
-    
+
+    // Keep the properties panel in step with deletions made on the canvas
+    setSelectedNode((current) =>
+      current && !newNodes.some((node) => node.id === current.id) ? null : current
+    );
+
     // If we're showing a loaded architecture and user makes changes, save current work
     if (isShowingLoadedArchitecture && (newNodes.length > 0 || newEdges.length > 0)) {
       setCurrentWork({ nodes: newNodes, edges: newEdges });
@@ -789,76 +680,49 @@ export default function ArchitectureBuilder() {
     }
   }, [isShowingLoadedArchitecture]);
 
-  // Handle node updates
-  const handleNodeUpdate = useCallback((nodeId: string, data: Partial<CustomNodeData>) => {
-    setNodes(prevNodes => 
-      prevNodes.map(node => 
-        node.id === nodeId 
-          ? { ...node, data: { ...node.data, ...data } }
-          : node
-      )
-    );
-  }, []);
-
-  // Handle edge updates
-  const handleEdgeUpdate = useCallback((edgeId: string, newData: Partial<CustomEdgeData>) => {
-    setEdges(prevEdges => 
-      prevEdges.map(edge => 
-        edge.id === edgeId 
-          ? { ...edge, data: { ...edge.data, ...newData } as CustomEdgeData }
-          : edge
-      )
-    );
-  }, []);
-
-  // Refs for updating nodes/edges from properties panel
+  // The canvas owns live node state; this ref lets the properties panel write into it
   const updateNodeRef = React.useRef<((nodeId: string, data: Partial<CustomNodeData>) => void) | null>(null);
-  const updateEdgeRef = React.useRef<((edgeId: string, data: Partial<CustomEdgeData>) => void) | null>(null);
 
-  // Handle property updates from properties panel
-  const handlePropertyUpdate = useCallback((id: string, updates: Record<string, any>) => {
-    if (selectedNode && selectedNode.id === id && updateNodeRef.current) {
-      updateNodeRef.current(id, updates);
-    }
-    if (selectedEdge && selectedEdge.id === id && updateEdgeRef.current) {
-      updateEdgeRef.current(id, updates);
-    }
-  }, [selectedNode, selectedEdge]);
+  const handlePropertyUpdate = useCallback((id: string, updates: Partial<CustomNodeData>) => {
+    updateNodeRef.current?.(id, updates);
+  }, []);
 
-  // Save architecture
-  const handleSave = useCallback(async() => {
-    try {
+  /**
+   * Save an explicit graph. Callers that have just replaced the canvas pass the
+   * new nodes/edges directly, because React state has not updated yet.
+   */
+  const saveArchitecture = useCallback(
+    (graphNodes: FlowNode[], graphEdges: FlowEdge[], name: string, successMessage?: string): boolean => {
+      try {
+        const architecture = storage.convertFlowToArchitecture(graphNodes, graphEdges, {
+          company_name: name,
+        });
+        storage.save(architecture);
+        notify(successMessage ?? `Saved "${name}" to this browser.`, 'success');
+        return true;
+      } catch (error) {
+        notify(`Failed to save architecture: ${errorMessage(error)}`, 'error');
+        return false;
+      }
+    },
+    [storage, notify]
+  );
 
-
-      const architecture = await storage.convertFlowToArchitecture(
-        nodes as any, 
-        edges as any, 
-        { company_name: architectureName }
-      );
- 
-      
-
-      const id = storage.save(architecture);
-
-      alert(`Architecture saved successfully! ID: ${id}`);
-    } catch (error) {
-      alert('Failed to save architecture: ' + (error as Error).message);
-    }
-  }, [nodes, edges, architectureName, storage]);
+  const handleSave = useCallback(() => {
+    saveArchitecture(nodes, edges, architectureName);
+  }, [saveArchitecture, nodes, edges, architectureName]);
 
   // Export architecture
   const handleExport = useCallback(() => {
     try {
-      const architecture = storage.convertFlowToArchitecture(
-        nodes as any, 
-        edges as any, 
-        { company_name: architectureName }
-      );
+      const architecture = storage.convertFlowToArchitecture(nodes, edges, {
+        company_name: architectureName,
+      });
       storage.exportToFile(architecture);
     } catch (error) {
-      alert('Failed to export architecture: ' + (error as Error).message);
+      notify(`Failed to export architecture: ${errorMessage(error)}`, 'error');
     }
-  }, [nodes, edges, architectureName, storage]);
+  }, [nodes, edges, architectureName, storage, notify]);
 
   // Load architecture - Open modal for selection
   const handleLoad = useCallback(() => {
@@ -866,45 +730,26 @@ export default function ArchitectureBuilder() {
     if (nodes.length > 0 || edges.length > 0) {
       setCurrentWork({ nodes, edges });
     }
-    // Refresh saved list on open (client-only)
-    if (typeof window !== 'undefined') {
-      setSavedArchitectures(storage.list());
-    }
+    setSavedArchitectures(storage.list());
     setIsLoadModalOpen(true);
-  }, [nodes, edges]);
+  }, [nodes, edges, storage]);
 
-  // Handle architecture selection from modal - improved with proper state management
   const handleSelectArchitecture = useCallback((architectureId: string) => {
-    console.log('🎯 Loading architecture with ID:', architectureId);
     const architecture = storage.load(architectureId);
-    
-    if (architecture) {
-      console.log('✅ Architecture loaded:', architecture);
-      const { nodes: loadedNodes, edges: loadedEdges } = storage.convertArchitectureToFlow(architecture);
-      console.log('🔄 Converted to flow - nodes:', loadedNodes.length, 'edges:', loadedEdges.length);
-      
-      // Set state with proper batching
-      setArchitectureName(architecture.metadata.company_name);
-      setIsShowingLoadedArchitecture(true);
-      
-      // Update nodes and edges - this will trigger the FlowCanvas to update
-      setNodes(loadedNodes);
-      setEdges(loadedEdges);
-      
-      // Close modal after state updates
-      setIsLoadModalOpen(false);
-      
-      console.log('✅ State updated successfully');
-      
-      // Refresh saved list in case metadata changed
-      if (typeof window !== 'undefined') {
-        setSavedArchitectures(storage.list());
-      }
-    } else {
-      console.error('❌ Failed to load architecture with ID:', architectureId);
-      alert('Failed to load architecture');
+    if (!architecture) {
+      notify('That saved architecture could not be loaded.', 'error');
+      return;
     }
-  }, [storage]);
+
+    const { nodes: loadedNodes, edges: loadedEdges } = storage.convertArchitectureToFlow(architecture);
+    setArchitectureName(architecture.metadata.company_name);
+    setIsShowingLoadedArchitecture(true);
+    setNodes(loadedNodes);
+    setEdges(loadedEdges);
+    setSelectedNode(null);
+    setIsLoadModalOpen(false);
+    setSavedArchitectures(storage.list());
+  }, [storage, notify]);
 
   // Return to current work
   const handleReturnToCurrent = useCallback(() => {
@@ -919,342 +764,217 @@ export default function ArchitectureBuilder() {
 
   // Handle attack simulation
   const handleRunAttack = useCallback(async (attack: ConfiguredAttack) => {
-    console.log('🎯 Running attack simulation:', attack.attack_id);
-    
-    // Start loading state
     setIsAttackLoading(true);
-    setAttackLoadingMessage('Configuring attack simulation...');
-    
-    // Save attack to storage
-    attackStorage.saveCurrentAttack(attack);
-    
-    // Close modal
+    setAttackLoadingMessage('Validating attack feasibility...');
     setIsAttackModalOpen(false);
-    
+
     try {
-      setAttackLoadingMessage('Converting architecture format...');
-      
-      // Convert React Flow format to Architecture format
-      const currentArchitecture: Architecture = {
-        metadata: {
-          company_name: architectureName,
-          architecture_type: 'custom',
-          created_at: new Date().toISOString(),
-          security_level: 'medium',
-        },
-        nodes: nodes.map(node => ({
-          id: node.id,
-          type: node.data.type,
-          name: node.data.name || node.id,
-          properties: node.data.properties || {},
-          position: {
-            x: node.position.x,
-            y: node.position.y,
-          },
-        })),
-        connections: edges.map(edge => ({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          type: edge.data?.type || 'network',
-          properties: edge.data?.properties || {},
-        })),
-        network_zones: [],
-      };
-      
+      const currentArchitecture = flowToArchitecture(nodes, edges, {
+        companyName: architectureName,
+      });
+
       // Step 1: Validate if attack is possible
-      setAttackLoadingMessage('Validating attack feasibility...');
-      console.log('📋 Step 1: Validating attack...');
-      const validationResult = await agentService.validateAttack(
-        attack,
-        currentArchitecture
-      );
-      
-      console.log('✅ Validation result:', validationResult);
-      
+      const validationResult = await agentService.validateAttack(attack, currentArchitecture);
+
       if (!validationResult.is_valid) {
-        setIsAttackLoading(false);
-        const reason = validationResult.missing_components?.join(', ') || 'Attack is not possible on current architecture';
-        alert(`Attack validation completed!\n\n${reason}\n\nNo architecture changes needed.`);
+        const reason =
+          validationResult.security_analysis?.reason ||
+          validationResult.error_message ||
+          (validationResult.missing_components?.length
+            ? `Missing: ${validationResult.missing_components.join(', ')}`
+            : 'This attack is not feasible against the current architecture.');
+        notify(`${attack.attack_name}: no changes needed.\n${reason}`, 'info');
         return;
       }
-      
+
       // Step 2: Get corrected architecture
       setAttackLoadingMessage('Generating security improvements...');
-      console.log('🔧 Step 2: Getting corrected architecture...');
       const correctedArchitecture = await agentService.getCorrectedArchitecture(
         attack,
         currentArchitecture
       );
-      
-      console.log('✅ Corrected architecture received:', correctedArchitecture);
-      
+
       // Step 3: Show comparison view
-      setAttackLoadingMessage('Preparing comparison view...');
       setOriginalArchitecture({ nodes, edges });
       setSuggestedArchitecture(correctedArchitecture);
-      
-      // End loading and show comparison
-      setIsAttackLoading(false);
       setIsComparisonViewOpen(true);
-      
     } catch (error) {
-      console.error('❌ Error during attack simulation:', error);
+      // No fallback result: a failed analysis is reported as a failure.
+      notify(`Attack simulation failed: ${errorMessage(error)}`, 'error');
+    } finally {
       setIsAttackLoading(false);
-      alert(`Error during attack simulation: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
-  }, [nodes, edges, architectureName]);
-  
+  }, [nodes, edges, architectureName, notify]);
+
   // Accept suggested architecture
   const handleAcceptSuggestion = useCallback(() => {
-    if (suggestedArchitecture) {
-      // Helper function to get component icon
-      const getComponentIcon = (type: string): string => {
-        const icons: Record<string, string> = {
-          waf: '🛡️', firewall: '🔥', ids_ips: '🚨', vpn_gateway: '🔐',
-          load_balancer: '⚖️', web_server: '🌐', database: '🗄️', siem: '🔍',
-          user_device: '💻', application_server: '💼', api_gateway: '🚪',
-          cache_server: '📦', file_storage: '📁', backup_server: '💿'
-        };
-        return icons[type] || '🔧';
-      };
+    if (!suggestedArchitecture) return;
+    const graph = backendArchitectureToFlow(
+      suggestedArchitecture.new_architecture.components,
+      suggestedArchitecture.new_architecture.connections
+    );
+    // The backend works on components only; keep the zone frames drawn on the canvas.
+    graph.nodes = zonesFirst([...nodes.filter(isZoneNode), ...graph.nodes]);
+    setNodes(graph.nodes);
+    setEdges(graph.edges);
+    setSelectedNode(null);
+    setIsComparisonViewOpen(false);
+    notify('Architecture updated with the suggested security improvements.', 'success');
+  }, [suggestedArchitecture, nodes, notify]);
 
-      // Convert suggested architecture to React Flow format with proper node data
-      const newNodes: Node<CustomNodeData>[] = suggestedArchitecture.new_architecture.components.map((comp: any, index) => ({
-        id: comp.id || `node-${index}`,
-        type: 'custom',
-        position: comp.position || { x: (index % 3) * 250 + 100, y: Math.floor(index / 3) * 150 + 100 },
-        data: {
-          id: comp.id || `node-${index}`,
-          type: comp.type || 'server',
-          component_type: comp.type || comp.component_type || 'server',
-          name: comp.name || comp.label || comp.component_type || `${comp.type || 'Server'} ${index + 1}`,
-          icon: getComponentIcon(comp.type || comp.component_type || 'server'),
-          description: comp.description || `Secured ${comp.type || 'component'}`,
-          category: comp.category || 'security',
-          properties: comp.properties || {},
-          configured: true
-        } as CustomNodeData,
-      }));
-      
-      const newEdges: Edge<CustomEdgeData>[] = suggestedArchitecture.new_architecture.connections.map((conn: any, index) => ({
-        id: conn.id || `edge-${index}`,
-        source: conn.source,
-        target: conn.target,
-        type: 'default',
-        animated: true,
-        style: {
-          stroke: 'url(#edge-gradient)',
-          strokeWidth: 2
-        },
-        data: {
-          id: conn.id || `edge-${index}`,
-          type: conn.type || 'network',
-          properties: conn.properties || {}
-        } as CustomEdgeData,
-      }));
-      
-      setNodes(newNodes);
-      setEdges(newEdges);
-      setIsComparisonViewOpen(false);
-      
-      alert('✅ Architecture updated successfully with security improvements!');
-    }
-  }, [suggestedArchitecture]);
-  
   // Reject suggested architecture
   const handleRejectSuggestion = useCallback(() => {
     setIsComparisonViewOpen(false);
     setSuggestedArchitecture(null);
     setOriginalArchitecture(null);
   }, []);
-  
+
   // Load architecture version
-  const handleLoadVersion = useCallback((version: any) => {
+  const handleLoadVersion = useCallback((version: ArchitectureVersion) => {
     setNodes(version.nodes);
     setEdges(version.edges);
     setArchitectureName(version.name);
+    setSelectedNode(null);
     setIsVersioningModalOpen(false);
-    alert(`✅ Loaded version: ${version.name}`);
-  }, []);
-  
-  // Handle AI-generated architecture
-  const handleAIArchitectureGenerated = useCallback((architecture: any) => {
-    console.log('AI Generated Architecture:', architecture);
-    
-    // Convert AI architecture to React Flow format
-    const newNodes: Node<CustomNodeData>[] = architecture.nodes.map((node: any) => {
-      const componentType = node.properties?.component_type || node.type || 'server';
-      const componentConfig = getComponentByType(componentType);
-      
-      return {
-        id: node.id,
-        type: 'custom',
-        position: node.position || { x: Math.random() * 500, y: Math.random() * 400 },
-        data: {
-          id: node.id,
-          type: 'custom',
-          component_type: componentType,
-          name: node.name,
-          icon: componentConfig?.icon || '📦',
-          description: node.properties?.description || componentConfig?.description || '',
-          properties: node.properties || {},
-          category: node.properties?.tier || 'infrastructure',
-          configured: true
-        } as CustomNodeData
-      };
-    });
-    
-    const newEdges: Edge<CustomEdgeData>[] = architecture.connections.map((conn: any) => ({
-      id: conn.id,
-      source: conn.source,
-      target: conn.target,
-      type: 'custom',
-      data: {
-        id: conn.id,
-        type: conn.type || 'connection',
-        properties: conn.properties || {},
-        protocol: conn.properties?.protocol || 'TCP',
-        encrypted: conn.properties?.encrypted || false
-      } as CustomEdgeData
-    }));
-    
-    // Update canvas
-    setNodes(newNodes);
-    setEdges(newEdges);
-    
-    // Update architecture name
-    setArchitectureName(architecture.metadata?.company_name || 'AI Generated Architecture');
-    
-    // Auto-save after generation
-    setTimeout(() => {
-      handleSave();
-    }, 500);
-    
-    alert(`✅ Generated ${newNodes.length} components and ${newEdges.length} connections!`);
-  }, [handleSave]);
-  
+    notify(`Loaded version: ${version.name}`, 'success');
+  }, [notify]);
+
+  // Handle generated architecture
+  const handleAIArchitectureGenerated = useCallback((architecture: GeneratedArchitecture) => {
+    const graph = backendArchitectureToFlow(architecture.nodes, architecture.connections);
+    const name = architecture.metadata?.company_name || 'Generated Architecture';
+
+    setNodes(graph.nodes);
+    setEdges(graph.edges);
+    setSelectedNode(null);
+    setArchitectureName(name);
+
+    // Save the graph we just built, not the canvas state from before this call.
+    saveArchitecture(
+      graph.nodes,
+      graph.edges,
+      name,
+      `Generated ${graph.nodes.length} components and ${graph.edges.length} connections, and saved "${name}".`
+    );
+  }, [saveArchitecture]);
+
   // Handle template selection
   const handleTemplateSelect = useCallback((template: ArchitectureTemplate) => {
-    console.log('Template Selected:', template);
-    
-    // Convert template to React Flow format
-    const newNodes: Node<CustomNodeData>[] = template.nodes.map((node) => {
-      const componentConfig = getComponentByType(node.component_type);
-      
-      return {
-        id: node.id,
-        type: 'custom',
-        position: node.position,
-        data: {
-          id: node.id,
-          type: 'custom',
-          component_type: node.component_type,
-          name: node.name,
-          icon: componentConfig?.icon || '📦',
-          description: componentConfig?.description || '',
-          properties: node.properties || {},
-          category: node.tier || 'infrastructure',
-          configured: true
-        } as CustomNodeData
-      };
-    });
-    
-    const newEdges: Edge<CustomEdgeData>[] = template.connections.map((conn) => ({
-      id: conn.id,
-      source: conn.source,
-      target: conn.target,
-      type: 'custom',
-      data: {
-        id: conn.id,
-        type: 'connection',
-        properties: {},
-        protocol: conn.protocol || 'TCP',
-        encrypted: conn.encrypted || false
-      } as CustomEdgeData
-    }));
-    
-    // Update canvas
-    setNodes(newNodes);
-    setEdges(newEdges);
-    
-    // Update architecture name with template name
+    const graph = backendArchitectureToFlow(template.nodes, template.connections);
+
+    setNodes(graph.nodes);
+    setEdges(graph.edges);
+    setSelectedNode(null);
     setArchitectureName(template.name);
-    
-    // Show template badge with animation
-    setLoadedTemplateName(template.name);
-    setShowTemplateBadge(true);
-    
-    // Auto-hide badge after 5 seconds
-    setTimeout(() => {
-      setShowTemplateBadge(false);
-    }, 5000);
-    
-    // Close modal
+
     setIsTemplateGalleryOpen(false);
-    
-    // Auto-save after loading template
-    setTimeout(() => {
-      handleSave();
-    }, 500);
-    
-    alert(`✅ Loaded ${template.name} template with ${newNodes.length} components!`);
-  }, [handleSave]);
 
+    saveArchitecture(
+      graph.nodes,
+      graph.edges,
+      template.name,
+      `Loaded the ${template.name} template (${graph.nodes.length} components) and saved it.`
+    );
+  }, [saveArchitecture]);
 
-  // Clear canvas
-  const handleClear = useCallback(() => {
-    if (confirm('Are you sure you want to clear the canvas? This action cannot be undone.')) {
-      setNodes([]);
-      setEdges([]);
-      setSelectedNode(null);
-      setSelectedEdge(null);
-    }
+  const handleAcceptHealing = useCallback(() => {
+    if (!healingResult) return;
+    const graph = backendArchitectureToFlow(
+      healingResult.healed_architecture.nodes,
+      healingResult.healed_architecture.connections
+    );
+    graph.nodes = zonesFirst([...nodes.filter(isZoneNode), ...graph.nodes]);
+    setNodes(graph.nodes);
+    setEdges(graph.edges);
+    setSelectedNode(null);
+    setIsHealingComparisonOpen(false);
+    saveArchitecture(
+      graph.nodes,
+      graph.edges,
+      architectureName,
+      `Applied the secured architecture and saved "${architectureName}".`
+    );
+  }, [healingResult, nodes, saveArchitecture, architectureName]);
+
+  // Clear canvas (after confirmation)
+  const handleClearConfirmed = useCallback(() => {
+    setNodes([]);
+    setEdges([]);
+    setSelectedNode(null);
+    setSelectedConnectionEdge(null);
+    setIsClearConfirmOpen(false);
   }, []);
 
-  // Custom edge selection handler to open Enhanced Connection Modal
-  const handleEdgeSelect = useCallback((edge: Edge<CustomEdgeData> | null) => {
-    if (edge) {
-      setSelectedConnectionEdge(edge);
-      setIsEnhancedConnectionModalOpen(true);
-    }
-    setSelectedEdge(edge);
+  const handleConnectionRejected = useCallback((message: string) => notify(message, 'info'), [notify]);
+
+  // Clicking a connection opens the Enhanced Connection modal
+  const handleEdgeSelect = useCallback((edge: FlowEdge | null) => {
+    setSelectedConnectionEdge(edge);
   }, []);
 
-  // Handle Enhanced Connection Configuration Save
-  const handleEnhancedConnectionSave = useCallback((config: any) => {
-    if (selectedConnectionEdge) {
-      // Update the edge with enhanced configuration
-      setEdges(edges => 
-        edges.map(edge => 
-          edge.id === selectedConnectionEdge.id 
-            ? { ...edge, data: { ...edge.data, enhanced_config: config } }
-            : edge
-        )
-      );
-      
-      // Mark as configured
-      console.log('Enhanced Connection Configuration Saved:', config);
-    }
-  }, [selectedConnectionEdge]);
+  const handleEnhancedConnectionSave = useCallback((config: EnhancedConnectionConfig) => {
+    if (!selectedConnectionEdge) return;
+    const edgeId = selectedConnectionEdge.id;
+    const encryption = config.security_configuration.encryption;
+    const protocol = getProtocol(config.protocol);
+    // A protocol that always encrypts (HTTPS, SSH, IPsec...) is encrypted whatever the toggle says.
+    const encrypted = (encryption.enabled && encryption.method !== 'none') || protocol?.encrypted === true;
+
+    setEdges((current) =>
+      current.map((edge) =>
+        edge.id === edgeId
+          ? {
+              ...edge,
+              data: {
+                id: edge.id,
+                ...edge.data,
+                type: config.connection_type,
+                encrypted,
+                ...(protocol ? { protocol: protocol.id } : {}),
+                // The rule engines read encryption and protocol from `properties`.
+                properties: {
+                  ...(edge.data?.properties ?? {}),
+                  encrypted,
+                  ...(protocol ? { protocol: protocol.id, protocol_layer: protocol.layer, transport: protocol.transport } : {}),
+                },
+                enhanced_config: config,
+              },
+            }
+          : edge
+      )
+    );
+    notify('Connection configuration saved.', 'success');
+  }, [selectedConnectionEdge, notify]);
+
+  // Delete/Backspace must not remove the canvas selection while an overlay is open
+  const isOverlayOpen =
+    isLoadModalOpen || isAttackModalOpen || isComparisonViewOpen || isAttackLoading ||
+    isHealingModalOpen || isHealingComparisonOpen || isAISuggestionModalOpen ||
+    isTemplateGalleryOpen || isVersioningModalOpen || isSecurityDashboardOpen ||
+    isVMAttackOpen || isCaseStudyAnalysisOpen || isClearConfirmOpen ||
+    selectedConnectionEdge !== null;
+
+  // One architecture object per canvas state, so analysis modals do not refetch on unrelated renders
+  const analysisArchitecture = useMemo(
+    () => flowToArchitecture(nodes, edges, { companyName: architectureName || 'Current Architecture' }),
+    [nodes, edges, architectureName]
+  );
 
   return (
-    <div className="h-screen flex flex-col" style={{
-      background: 'linear-gradient(135deg, #0f0f23 0%, #1a1a2e 50%, #16213e 100%)'
-    }}>
+    <div className="flex h-screen flex-col bg-canvas text-zinc-200">
       {/* Toolbar */}
       <Toolbar
         onSave={handleSave}
         onLoad={handleLoad}
         onExport={handleExport}
-        onClear={handleClear}
+        onClear={() => setIsClearConfirmOpen(true)}
         onAttackSimulation={() => setIsAttackModalOpen(true)}
         onHeal={() => setIsHealingModalOpen(true)}
         onAISuggestion={() => setIsAISuggestionModalOpen(true)}
         onTemplates={() => setIsTemplateGalleryOpen(true)}
         onVersionHistory={() => setIsVersioningModalOpen(true)}
         onSecurityDashboard={() => setIsSecurityDashboardOpen(true)}
-        onVirtualSandbox={() => setIsVirtualSandboxOpen(true)}
+        onVMAttack={() => setIsVMAttackOpen(true)}
         onCaseStudyAnalysis={() => setIsCaseStudyAnalysisOpen(true)}
         hasNodes={nodes.length > 0}
         architectureName={architectureName}
@@ -1262,7 +982,7 @@ export default function ArchitectureBuilder() {
       />
 
       {/* Main content */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Sidebar */}
         <ComponentSidebar />
 
@@ -1275,43 +995,17 @@ export default function ArchitectureBuilder() {
             onNodeSelect={setSelectedNode}
             onEdgeSelect={handleEdgeSelect}
             onArchitectureChange={handleArchitectureChange}
+            onConnectionRejected={handleConnectionRejected}
+            deleteEnabled={!isOverlayOpen}
             updateNodeRef={updateNodeRef}
-            updateEdgeRef={updateEdgeRef}
+            onOpenTemplates={() => setIsTemplateGalleryOpen(true)}
+            onOpenQuickStart={() => setIsAISuggestionModalOpen(true)}
           />
-          
-          {/* Template Loaded Badge - Floating overlay */}
-          {showTemplateBadge && loadedTemplateName && (
-            <div 
-              className="absolute top-8 left-1/2 transform -translate-x-1/2 z-50 pointer-events-none animate-in fade-in slide-in-from-top-4 duration-500"
-            >
-              <div className="relative group">
-                <div className="absolute inset-0 bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 rounded-lg blur opacity-75"></div>
-                <div className="relative px-8 py-4 bg-gray-900 rounded-lg border-2 border-cyan-500 shadow-2xl">
-                  <div className="flex items-center gap-3">
-                    <span className="text-4xl">📐</span>
-                    <div>
-                      <div className="text-xs text-cyan-400 font-semibold tracking-wider uppercase">Template Loaded</div>
-                      <div className="text-lg font-bold text-white">{loadedTemplateName}</div>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => setShowTemplateBadge(false)}
-                    className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center justify-center text-xs font-bold shadow-lg pointer-events-auto transition-transform hover:scale-110"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+
         </div>
 
         {/* Properties panel */}
-        <PropertiesPanel
-          selectedNode={selectedNode}
-          selectedEdge={selectedEdge}
-          onPropertyUpdate={handlePropertyUpdate}
-        />
+        <PropertiesPanel selectedNode={selectedNode} onPropertyUpdate={handlePropertyUpdate} />
       </div>
 
       {/* Architecture Selection Modal - Client only */}
@@ -1338,18 +1032,17 @@ export default function ArchitectureBuilder() {
 
       {/* Attack Loading Modal */}
       {isAttackLoading && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl p-8 max-w-md mx-4 text-center">
-            <div className="text-6xl mb-4 animate-bounce">⚡</div>
-            <h3 className="text-xl font-bold text-white mb-2">Running Attack Simulation</h3>
-            <p className="text-gray-400 mb-6">{attackLoadingMessage}</p>
-            <div className="flex justify-center">
-              <div className="w-8 h-8 border-4 border-red-500 border-t-transparent rounded-full animate-spin"></div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] animate-fade-in">
+          <div role="status" className="w-full max-w-sm rounded-2xl border border-line-strong bg-surface p-6 text-center shadow-2xl animate-modal-in">
+            <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-red-500/12 ring-1 ring-red-400/25">
+              <Loader2 className="h-5 w-5 animate-spin text-red-300" />
             </div>
+            <h3 className="text-[15px] font-semibold text-zinc-50">Running attack simulation</h3>
+            <p className="mt-1 text-[13px] text-zinc-400">{attackLoadingMessage}</p>
           </div>
         </div>
       )}
-      
+
       {/* Comparison View - Client only */}
       {isClient && originalArchitecture && suggestedArchitecture && (
         <ComparisonView
@@ -1362,9 +1055,9 @@ export default function ArchitectureBuilder() {
           onReject={handleRejectSuggestion}
         />
       )}
-      
+
       {/* Architecture Versioning - Client only */}
-      {isClient && (
+      {isClient && isVersioningModalOpen && (
         <ArchitectureVersioning
           isOpen={isVersioningModalOpen}
           onClose={() => setIsVersioningModalOpen(false)}
@@ -1375,12 +1068,12 @@ export default function ArchitectureBuilder() {
       )}
 
       {/* Healing Modal - Client only */}
-      {isClient && (
+      {isClient && isHealingModalOpen && (
         <HealingModal
           isOpen={isHealingModalOpen}
           onClose={() => setIsHealingModalOpen(false)}
           architecture={{ nodes, edges }}
-          onHealingComplete={(result) => {
+          onViewComparison={(result) => {
             setHealingResult(result);
             setIsHealingModalOpen(false);
             setIsHealingComparisonOpen(true);
@@ -1396,7 +1089,7 @@ export default function ArchitectureBuilder() {
           onArchitectureGenerated={handleAIArchitectureGenerated}
         />
       )}
-      
+
       {/* Template Gallery Modal - Client only */}
       {isClient && (
         <TemplateGalleryModal
@@ -1411,148 +1104,67 @@ export default function ArchitectureBuilder() {
         <HealingComparisonView
           healingResult={healingResult}
           originalArchitecture={{ nodes, edges }}
-          onAccept={() => {
-            // Convert healed architecture to nodes/edges format
-            const getComponentIcon = (type: string): string => {
-              const icons: Record<string, string> = {
-                waf: '🛡️', firewall: '🔥', ids_ips: '🚨', vpn_gateway: '🔐',
-                load_balancer: '⚖️', web_server: '🌐', database: '🗄️', siem: '🔍',
-                user_device: '💻', application_server: '💼', api_gateway: '🚪'
-              };
-              return icons[type] || '📦';
-            };
-
-            const healedNodes: Node<CustomNodeData>[] = healingResult.healed_architecture.nodes.map((node: any, idx: number) => ({
-              id: node.id,
-              type: 'custom',
-              position: node.position || { x: (idx % 3) * 200 + 100, y: Math.floor(idx / 3) * 150 + 100 },
-              data: {
-                id: node.id,
-                type: node.component_type,
-                component_type: node.component_type,
-                name: node.name || node.component_type,
-                icon: getComponentIcon(node.component_type),
-                category: node.category || 'security',
-                description: `Secured ${node.component_type}`,
-                properties: node.properties || {}
-              }
-            }));
-
-            const healedEdges: Edge<CustomEdgeData>[] = healingResult.healed_architecture.connections.map((conn: any) => ({
-              id: conn.id,
-              source: conn.source,
-              target: conn.target,
-              type: conn.type || 'default',
-              data: {
-                id: conn.id,
-                type: conn.type || 'default'
-              }
-            }));
-
-            setNodes(healedNodes);
-            setEdges(healedEdges);
-            setIsHealingComparisonOpen(false);
-            
-            // Save as new version
-            handleSave();
-          }}
+          onAccept={handleAcceptHealing}
           onReject={() => {
             setIsHealingComparisonOpen(false);
             setHealingResult(null);
           }}
-          onClose={() => {
-            setIsHealingComparisonOpen(false);
-          }}
+          onClose={() => setIsHealingComparisonOpen(false)}
         />
       )}
 
       {/* Security Dashboard */}
       {isSecurityDashboardOpen && (
         <SecurityDashboard
-          architecture={{
-            metadata: {
-              company_name: architectureName,
-              architecture_type: 'cloud',
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-              security_level: 'medium',
-              description: 'Current architecture analysis'
-            },
-            nodes: nodes.map(node => ({
-              id: node.id,
-              type: node.data.component_type || node.data.type,
-              category: node.data.category || 'general',
-              name: node.data.name,
-              properties: node.data.properties || {},
-              position: node.position
-            })),
-            connections: edges.map(edge => ({
-              id: edge.id,
-              source: edge.source,
-              target: edge.target,
-              type: edge.type || 'default',
-              properties: edge.data?.properties || {}
-            })),
-            network_zones: []
-          }}
+          architecture={analysisArchitecture}
           isOpen={isSecurityDashboardOpen}
           onClose={() => setIsSecurityDashboardOpen(false)}
         />
       )}
 
-      {/* Simple VM Attack Modal - No Docker complexity */}
-      <VMAttackModal
-        isOpen={isVirtualSandboxOpen}
-        onClose={() => setIsVirtualSandboxOpen(false)}
-        architecture={{
-          metadata: {
-            company_name: architectureName || 'Current Architecture',
-            architecture_type: 'web_application',
-            security_level: 'medium',
-            description: 'Current architecture for VM attack simulation'
-          },
-          nodes: nodes.map(node => ({
-            id: node.id,
-            type: node.data.component_type || node.data.type,
-            category: node.data.category || 'general',
-            name: node.data.name,
-            properties: node.data.properties || {},
-            position: node.position
-          })),
-          connections: edges.map(edge => ({
-            id: edge.id,
-            source: edge.source,
-            target: edge.target,
-            type: edge.type || 'default',
-            properties: edge.data?.properties || {}
-          })),
-          network_zones: []
-        }}
-      />
+      {/* VM Attack Simulation. Mounted only while open so it always reflects the current canvas. */}
+      {isVMAttackOpen && (
+        <VMAttackModal
+          onClose={() => setIsVMAttackOpen(false)}
+          architecture={analysisArchitecture}
+        />
+      )}
 
       {/* Case Study Analysis Modal */}
-      <CaseStudyAnalysisModal
-        isOpen={isCaseStudyAnalysisOpen}
-        onClose={() => setIsCaseStudyAnalysisOpen(false)}
-        nodes={nodes}
-        edges={edges}
-        architectureName={architectureName}
+      {isCaseStudyAnalysisOpen && (
+        <CaseStudyAnalysisModal
+          isOpen={isCaseStudyAnalysisOpen}
+          onClose={() => setIsCaseStudyAnalysisOpen(false)}
+          nodes={nodes}
+          edges={edges}
+          architectureName={architectureName}
+        />
+      )}
+
+      {/* Enhanced Connection Configuration Modal. Keyed by edge so each connection gets its own form state. */}
+      {selectedConnectionEdge && (
+        <EnhancedConnectionModal
+          key={selectedConnectionEdge.id}
+          initialConfig={selectedConnectionEdge.data?.enhanced_config}
+          onClose={() => setSelectedConnectionEdge(null)}
+          onSave={handleEnhancedConnectionSave}
+        />
+      )}
+
+      <ConfirmDialog
+        isOpen={isClearConfirmOpen}
+        title="Clear the canvas?"
+        message="This removes every component and connection from the canvas. Saved architectures and versions are not affected."
+        confirmLabel="Clear canvas"
+        destructive
+        onConfirm={handleClearConfirmed}
+        onCancel={() => setIsClearConfirmOpen(false)}
       />
 
-      {/* Enhanced Connection Configuration Modal */}
-      <EnhancedConnectionModal
-        isOpen={isEnhancedConnectionModalOpen}
-        onClose={() => {
-          setIsEnhancedConnectionModalOpen(false);
-          setSelectedConnectionEdge(null);
-        }}
-        onSave={handleEnhancedConnectionSave}
-        connection={selectedConnectionEdge}
-      />
+      <NoticeStack notices={notices} onDismiss={dismiss} />
 
       {/* Database Test Panel - Development Only */}
       {process.env.NODE_ENV === 'development' && <DatabaseTestPanel />}
     </div>
   );
 }
-

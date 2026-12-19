@@ -6,31 +6,36 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "node scripts/e2e-smoke.mjs",
+    "test:e2e:zones": "node scripts/e2e-zones.mjs"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.15.3",
+    "@clerk/ui": "^1.48.0",
     "@radix-ui/react-dialog": "^1.1.15",
-    "@types/three": "^0.181.0",
-    "lucide": "^0.553.0",
     "lucide-react": "^0.553.0",
-    "mongoose": "^8.19.3",
-    "next": "16.0.0",
-    "react": "^19.2.0",
-    "react-dom": "19.2.0",
+    "mongoose": "^8.24.10",
+    "next": "^16.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-icons": "^5.5.0",
-    "reactflow": "^11.11.4",
-    "three": "^0.181.0",
-    "uuid": "^9.0.1"
+    "reactflow": "^11.11.4"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^24.19.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/uuid": "^9.0.7",
     "eslint": "^9",
-    "eslint-config-next": "16.0.0",
+    "eslint-config-next": "^16.4.6",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.1"
+  },
+  "engines": {
+    "node": ">=20.9"
   }
 }

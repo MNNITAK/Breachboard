@@ -1,7 +1,8 @@
+# Rule-based API (the service the UI uses). No LLM, no network calls.
 fastapi==0.115.5
 uvicorn[standard]==0.32.1
 pydantic==2.10.3
-langchain==0.3.13
-langgraph==0.2.60
-langchain-groq==0.2.1
-python-multipart==0.0.18
+# 4.x supports Python 3.9; reportlab 5 needs Python 3.10+.
+reportlab>=4.2,<4.5
+# HTTP client for the optional Azure OpenAI features
+httpx>=0.27,<1

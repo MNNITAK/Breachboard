@@ -1612,7 +1612,7 @@
         "target_node": {
           "type": "node_selector",
           "label": "API Server",
-          "filter": "type:api_server,type:web_server",
+          "filter": "type:api_gateway,type:web_server",
           "required": true
         },
         "attack_type": {

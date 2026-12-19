@@ -1,5 +1,7 @@
 # Docker Orchestrator Strategy Framework
 
+> Read `README.md` in this folder first. This document describes the intended design; attack execution is mocked, defense deployment is not implemented and compliance tests are placeholders.
+
 ## Overview
 
 The Docker Orchestrator Strategy Framework provides a comprehensive set of predefined network architectures, attack scenarios, and defense strategies for cybersecurity testing and validation.
@@ -25,7 +27,7 @@ The Docker Orchestrator Strategy Framework provides a comprehensive set of prede
 ### `orchestrator.py` (Core Orchestrator)
 - **Container Management**: Docker container lifecycle management
 - **Network Orchestration**: Virtual network creation and segmentation
-- **Attack Execution**: Real attack script execution against live containers
+- **Attack Execution**: Mocked. Returns canned results; the scripts in `attack-scripts/` are not run
 - **Monitoring**: Container health, security events, performance metrics
 - **Cleanup**: Automated environment cleanup and resource management
 

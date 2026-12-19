@@ -4,6 +4,7 @@ Maps architecture vulnerabilities to MITRE ATT&CK tactics and techniques
 """
 
 from typing import List, Dict, Any, Set
+from matching import matches_any
 from dataclasses import dataclass
 from enum import Enum
 
@@ -781,108 +782,108 @@ class MITREAttackMapper:
         keywords = ['web_server', 'web server', 'apache', 'nginx', 'iis']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_firewall(self, node: Dict) -> bool:
         keywords = ['firewall', 'fw', 'security_group', 'nacl']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_waf(self, node: Dict) -> bool:
         keywords = ['waf', 'web application firewall']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_public_facing(self, node: Dict) -> bool:
         keywords = ['web', 'api', 'public', 'external']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_vpn(self, node: Dict) -> bool:
         keywords = ['vpn', 'virtual private network']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_mfa(self, node: Dict) -> bool:
         keywords = ['mfa', 'multi-factor', '2fa', 'totp']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_auth_component(self, node: Dict) -> bool:
         keywords = ['auth', 'identity', 'oauth', 'oidc', 'saml']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_app_server(self, node: Dict) -> bool:
         keywords = ['app_server', 'application', 'backend']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_container(self, node: Dict) -> bool:
         keywords = ['container', 'docker', 'pod', 'kubernetes']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_cloud_service(self, node: Dict) -> bool:
         keywords = ['aws', 'azure', 'gcp', 'cloud']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_logging(self, node: Dict) -> bool:
         keywords = ['log', 'siem', 'splunk', 'elk']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_ids_ips(self, node: Dict) -> bool:
         keywords = ['ids', 'ips', 'intrusion', 'snort']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_rate_limiter(self, node: Dict) -> bool:
         keywords = ['rate_limit', 'throttle']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_database(self, node: Dict) -> bool:
         keywords = ['database', 'db', 'postgres', 'mysql', 'mongo']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_backup_system(self, node: Dict) -> bool:
         keywords = ['backup', 'snapshot', 'recovery']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_load_balancer(self, node: Dict) -> bool:
         keywords = ['load_balancer', 'load balancer', 'alb', 'elb']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _is_proxy(self, node: Dict) -> bool:
         keywords = ['proxy', 'forward_proxy', 'reverse_proxy']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_network_monitoring(self, node: Dict) -> bool:
         keywords = ['monitor', 'network_monitor', 'traffic_analysis']
         name = node.get('name', '').lower()
-        return any(kw in name for kw in keywords)
+        return matches_any((name,), keywords)
     
     def _is_cloud_storage(self, node: Dict) -> bool:
         keywords = ['s3', 'blob', 'bucket', 'cloud_storage']
         name = node.get('name', '').lower()
         comp_type = node.get('properties', {}).get('component_type', '').lower()
-        return any(kw in name or kw in comp_type for kw in keywords)
+        return matches_any((name, comp_type), keywords)
     
     def _has_network_segmentation(self, nodes: List[Dict]) -> bool:
         zones = set()

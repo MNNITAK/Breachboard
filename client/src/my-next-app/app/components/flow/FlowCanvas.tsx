@@ -8,10 +8,12 @@
 import React, { useCallback, useMemo, useState, useRef } from 'react';
 import ReactFlow, {
   Node,
+  XYPosition,
   Edge,
   addEdge,
   useNodesState,
   useEdgesState,
+  useReactFlow,
   Connection,
   ReactFlowProvider,
   Controls,
@@ -19,17 +21,23 @@ import ReactFlow, {
   MiniMap,
   BackgroundVariant,
   SelectionMode,
+  MarkerType,
   OnConnect,
-  OnNodesChange,
-  OnEdgesChange,
   Panel
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 
 import { CustomNode as CustomNodeComponent } from './CustomNode';
-import { CustomNode, CustomEdge, CustomNodeData, CustomEdgeData, ComponentConfiguration } from '../../types';
-import { createNodeFromComponent, createEdge, calculateOptimalPosition, canConnectNodes, generateId } from '../../utils/flowUtils';
+import { ZoneActionsContext, ZoneNode, type ZoneActions } from './ZoneNode';
+import { createZoneNode, isZoneKind, isZoneNode, zoneMembers, zonesFirst } from '../../utils/zones';
+import { ZONE_KINDS } from '../../catalog/taxonomy';
+import { CustomNodeData, CustomEdgeData } from '../../types';
+import { createNodeFromComponent, calculateOptimalPosition } from '../../utils/flowUtils';
+import { CONNECTION_REJECTION_MESSAGES, validateConnection } from '../../utils/connectionRules';
 import { useComponentRegistry } from '../../utils/componentRegistry';
+import { categoryColor } from '../../utils/componentVisuals';
+import { Button } from '../ui/button';
+import { Boxes, Cable, Delete, LayoutTemplate, MousePointer2, Sparkles } from 'lucide-react';
 
 interface FlowCanvasProps {
   className?: string;
@@ -38,12 +46,25 @@ interface FlowCanvasProps {
   onNodeSelect?: (node: Node<CustomNodeData> | null) => void;
   onEdgeSelect?: (edge: Edge<CustomEdgeData> | null) => void;
   onArchitectureChange?: (nodes: Node<CustomNodeData>[], edges: Edge<CustomEdgeData>[]) => void;
+  /** Set false while a modal is open so Delete/Backspace cannot remove the selection behind it. */
+  deleteEnabled?: boolean;
+  /** Called with a user-facing reason when a connection attempt is refused. */
+  onConnectionRejected?: (message: string) => void;
   updateNodeRef?: React.MutableRefObject<((nodeId: string, data: Partial<CustomNodeData>) => void) | null>;
-  updateEdgeRef?: React.MutableRefObject<((edgeId: string, data: Partial<CustomEdgeData>) => void) | null>;
+  /** Empty-state shortcuts */
+  onOpenTemplates?: () => void;
+  onOpenQuickStart?: () => void;
 }
 
+const DELETE_KEYS = ['Backspace', 'Delete'];
 
+const EDGE_COLOR = '#52525b';
+const EDGE_COLOR_SELECTED = '#a5b4fc';
+const EDGE_MARKER = { type: MarkerType.ArrowClosed, color: EDGE_COLOR, width: 16, height: 16 };
+const EDGE_MARKER_SELECTED = { ...EDGE_MARKER, color: EDGE_COLOR_SELECTED };
 
+// Stable references: React Flow warns when these change identity between renders
+const nodeTypes = { custom: CustomNodeComponent, zone: ZoneNode };
 
 /**
  * Main Flow Canvas Component
@@ -55,111 +76,166 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   onNodeSelect,
   onEdgeSelect,
   onArchitectureChange,
+  onConnectionRejected,
+  deleteEnabled = true,
   updateNodeRef,
-  updateEdgeRef
+  onOpenTemplates,
+  onOpenQuickStart
 }) => {
   const { getComponentByType } = useComponentRegistry();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const [nodes, setNodes, onNodesChange] = useNodesState<CustomNodeData>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<CustomEdgeData>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const canvasRef = useRef<HTMLDivElement>(null);
-  const isLoadingExternal = useRef(false);
 
-  // Sync external nodes and edges with internal state - prevent callback loops
+  // The parent and the canvas each hold a copy of the graph. `synced*` is the
+  // version both sides agree on; `awaiting*` is a parent push that the canvas
+  // state has not rendered yet. Together they stop the two copies echoing
+  // changes back and forth, and stop a stale canvas state overwriting a push.
+  const syncedNodes = useRef<Node<CustomNodeData>[] | undefined>(undefined);
+  const syncedEdges = useRef<Edge<CustomEdgeData>[] | undefined>(undefined);
+  const awaitingNodes = useRef<Node<CustomNodeData>[] | null>(null);
+  const awaitingEdges = useRef<Edge<CustomEdgeData>[] | null>(null);
+
+  // Parent -> canvas
   React.useEffect(() => {
-    if (externalNodes !== undefined && externalNodes !== nodes) {
-      console.log('FlowCanvas: Received external nodes:', externalNodes.length);
-      isLoadingExternal.current = true;
+    if (externalNodes !== undefined && externalNodes !== syncedNodes.current) {
+      // A whole new graph (template, load, generation, heal): frame it once it has rendered.
+      const previousIds = new Set((syncedNodes.current ?? []).map((node) => node.id));
+      const replaced = externalNodes.length > 0 && !externalNodes.some((node) => previousIds.has(node.id));
+      if (replaced) {
+        setTimeout(() => fitView({ padding: 0.15, maxZoom: 1, duration: 350 }), 60);
+      }
+      syncedNodes.current = externalNodes;
+      awaitingNodes.current = externalNodes;
       setNodes(externalNodes);
-      // Reset flag after state settles
-      requestAnimationFrame(() => {
-        setTimeout(() => {
-          isLoadingExternal.current = false;
-        }, 50);
-      });
     }
-  }, [externalNodes]);
+  }, [externalNodes, setNodes, fitView]);
 
   React.useEffect(() => {
-    if (externalEdges !== undefined && externalEdges !== edges) {
-      console.log('FlowCanvas: Received external edges:', externalEdges.length);
-      isLoadingExternal.current = true;
+    if (externalEdges !== undefined && externalEdges !== syncedEdges.current) {
+      syncedEdges.current = externalEdges;
+      awaitingEdges.current = externalEdges;
       setEdges(externalEdges);
-      // Reset flag after state settles
-      requestAnimationFrame(() => {
-        setTimeout(() => {
-          isLoadingExternal.current = false;
-        }, 50);
-      });
     }
-  }, [externalEdges]);
+  }, [externalEdges, setEdges]);
 
-
-
-
-  // Define custom node types
-  const nodeTypes = useMemo(() => ({
-    custom: CustomNodeComponent
-  }), []);
+  // Canvas -> parent. Runs for every change, including the canvas becoming empty.
+  React.useEffect(() => {
+    if (awaitingNodes.current) {
+      if (nodes !== awaitingNodes.current) return;
+      awaitingNodes.current = null;
+    }
+    if (awaitingEdges.current) {
+      if (edges !== awaitingEdges.current) return;
+      awaitingEdges.current = null;
+    }
+    if (nodes === syncedNodes.current && edges === syncedEdges.current) return;
+    syncedNodes.current = nodes;
+    syncedEdges.current = edges;
+    onArchitectureChange?.(nodes, edges);
+  }, [nodes, edges, onArchitectureChange]);
 
   // Handle node connection
   const onConnect: OnConnect = useCallback((connection: Connection) => {
-    console.log('✅ Connection attempt:', connection);
-    
-    if (!connection.source || !connection.target) {
-      console.log('❌ Missing source or target');
+    const rejection = validateConnection(edges, connection.source, connection.target);
+    if (rejection) {
+      onConnectionRejected?.(CONNECTION_REJECTION_MESSAGES[rejection]);
       return;
     }
+    const source = connection.source as string;
+    const target = connection.target as string;
+    const id = `edge-${source}-${target}-${Date.now()}`;
 
-    const sourceNode = nodes.find(n => n.id === connection.source);
-    const targetNode = nodes.find(n => n.id === connection.target);
-
-    if (!sourceNode || !targetNode) {
-      console.log('❌ Could not find nodes');
-      return;
-    }
-
-    console.log('🔗 Creating connection between:', sourceNode.data.name, 'and', targetNode.data.name);
-
-    // Create new edge with gradient style and flexible bezier curves
-    const newEdge = {
-      id: `edge-${connection.source}-${connection.target}-${Date.now()}`,
-      source: connection.source,
-      target: connection.target,
+    const newEdge: Edge<CustomEdgeData> = {
+      id,
+      source,
+      target,
       sourceHandle: connection.sourceHandle,
       targetHandle: connection.targetHandle,
-      type: 'default', // Use default (bezier) for flexible curves
-      animated: true,
-      style: {
-        stroke: 'url(#edge-gradient)',
-        strokeWidth: 2.5
-      },
-      markerEnd: {
-        type: 'arrowclosed',
-        color: 'url(#edge-gradient)'
+      type: 'smoothstep',
+      markerEnd: EDGE_MARKER,
+      data: {
+        id,
+        type: 'network',
+        properties: {}
       }
     };
-    
-    console.log('✨ Created edge:', newEdge);
+
     setEdges(eds => addEdge(newEdge, eds));
-  }, [nodes, setEdges]);
+  }, [edges, setEdges, onConnectionRejected]);
 
   // Handle node selection
-  const handleNodeClick = useCallback((event: React.MouseEvent, node: Node) => {
-    const customNode = node as Node<CustomNodeData>;
-    setSelectedNodeId(customNode.id);
+  const handleNodeClick = useCallback((_event: React.MouseEvent, node: Node<CustomNodeData>) => {
+    setSelectedNodeId(node.id);
     setSelectedEdgeId(null);
-    onNodeSelect?.(customNode);
+    // A zone frame is edited in place (name, type, size), not in the properties panel
+    onNodeSelect?.(isZoneNode(node) ? null : node);
   }, [onNodeSelect]);
 
+  // Moving a zone frame carries everything inside it
+  const zoneDrag = useRef<{ id: string; start: XYPosition; members: Map<string, XYPosition> } | null>(null);
+
+  const handleNodeDragStart = useCallback((_event: React.MouseEvent, node: Node<CustomNodeData>) => {
+    if (!isZoneNode(node)) {
+      zoneDrag.current = null;
+      return;
+    }
+    const frame = nodes.find((candidate) => candidate.id === node.id) ?? node;
+    // Nodes selected together with the frame are already moved by React Flow
+    const members = zoneMembers(frame, nodes).filter((member) => !member.selected);
+    zoneDrag.current = {
+      id: node.id,
+      start: { ...frame.position },
+      members: new Map(members.map((member) => [member.id, { ...member.position }])),
+    };
+  }, [nodes]);
+
+  const handleNodeDrag = useCallback((_event: React.MouseEvent, node: Node<CustomNodeData>) => {
+    const drag = zoneDrag.current;
+    if (!drag || drag.id !== node.id || drag.members.size === 0) return;
+    const dx = node.position.x - drag.start.x;
+    const dy = node.position.y - drag.start.y;
+    setNodes((current) =>
+      current.map((candidate) => {
+        const origin = drag.members.get(candidate.id);
+        return origin ? { ...candidate, position: { x: origin.x + dx, y: origin.y + dy } } : candidate;
+      })
+    );
+  }, [setNodes]);
+
+  const handleNodeDragStop = useCallback(() => {
+    zoneDrag.current = null;
+  }, []);
+
+  const zoneActions = useMemo<ZoneActions>(() => ({
+    update: (id, changes) => {
+      setNodes((current) =>
+        current.map((node) => {
+          if (node.id !== id || !isZoneNode(node)) return node;
+          const data = { ...node.data };
+          if (changes.kind && isZoneKind(changes.kind) && changes.kind !== data.type) {
+            // Keep a custom name; follow the type when the name was the old default
+            const oldLabel = isZoneKind(data.type) ? ZONE_KINDS[data.type].label : '';
+            if (data.name === oldLabel) data.name = ZONE_KINDS[changes.kind].label;
+            data.type = changes.kind;
+            data.component_type = changes.kind;
+          }
+          if (changes.name) data.name = changes.name;
+          return { ...node, data };
+        })
+      );
+    },
+  }), [setNodes]);
+
   // Handle edge selection
-  const handleEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
-    const customEdge = edge as Edge<CustomEdgeData>;
-    setSelectedEdgeId(customEdge.id);
+  const handleEdgeClick = useCallback((_event: React.MouseEvent, edge: Edge<CustomEdgeData>) => {
+    setSelectedEdgeId(edge.id);
     setSelectedNodeId(null);
-    onEdgeSelect?.(customEdge);
-  }, [onEdgeSelect]);
+    // Hand the parent the stored edge, not the restyled copy React Flow renders
+    onEdgeSelect?.(edges.find(e => e.id === edge.id) ?? edge);
+  }, [onEdgeSelect, edges]);
 
   // Handle canvas click (deselect)
   const handlePaneClick = useCallback(() => {
@@ -169,10 +245,25 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     onEdgeSelect?.(null);
   }, [onNodeSelect, onEdgeSelect]);
 
+  // Deleting happens through React Flow (Delete/Backspace on the selection; it
+  // ignores key presses made inside inputs). These keep our selection in step.
+  const handleNodesDelete = useCallback((deleted: Node[]) => {
+    if (deleted.some(node => node.id === selectedNodeId)) {
+      setSelectedNodeId(null);
+      onNodeSelect?.(null);
+    }
+  }, [selectedNodeId, onNodeSelect]);
+
+  const handleEdgesDelete = useCallback((deleted: Edge[]) => {
+    if (deleted.some(edge => edge.id === selectedEdgeId)) {
+      setSelectedEdgeId(null);
+      onEdgeSelect?.(null);
+    }
+  }, [selectedEdgeId, onEdgeSelect]);
 
   // Handle drag over (required for drop)
   const handleDragOver = useCallback((event: React.DragEvent) => {
-    event.preventDefault();//without this , drop woudld not working
+    event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
   }, []);
 
@@ -180,132 +271,53 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const handleDrop = useCallback((event: React.DragEvent) => {
     event.preventDefault();
 
-    // Get the drop data
     const dragData = event.dataTransfer.getData('application/reactflow');
-    console.log('Drop data received:', dragData);
-    
-    if (!dragData) {
-      console.log('No drag data found');
+    if (!dragData) return;
+
+    let parsed: { componentType?: string; componentConfig?: unknown; zoneKind?: string };
+    try {
+      parsed = JSON.parse(dragData);
+    } catch {
+      return; // Not one of our drags
+    }
+
+    // A zone frame: its top-left corner lands at the pointer
+    if (isZoneKind(parsed.zoneKind)) {
+      const pointer = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+      const zone = createZoneNode(parsed.zoneKind, { x: Math.round(pointer.x / 20) * 20, y: Math.round(pointer.y / 20) * 20 });
+      setNodes(nds => zonesFirst([...nds, zone]));
       return;
     }
 
-    try {
-      const { componentType, componentConfig } = JSON.parse(dragData);
-      console.log('Parsed component:', componentType, componentConfig);
-      
-      const component = getComponentByType(componentType) || componentConfig;
-      if (!component) {
-        console.log('Component not found:', componentType);
-        return;
-      }
+    // Only accept components the registry knows; never trust the dragged payload itself.
+    const component = parsed.componentType ? getComponentByType(parsed.componentType) : undefined;
+    if (!component) return;
 
-      // Calculate drop position relative to the canvas
-      const canvasRect = canvasRef.current?.getBoundingClientRect();
-      if (!canvasRect) {
-        console.log('Canvas rect not available');
-        return;
-      }
+    // Convert screen coordinates to canvas coordinates so the node lands under
+    // the cursor at any pan or zoom, then centre it on the pointer.
+    const pointer = screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const position = calculateOptimalPosition(nodes, { x: pointer.x - 110, y: pointer.y - 40 });
 
-      const position = {
-        x: event.clientX - canvasRect.left - 100, // Center the node
-        y: event.clientY - canvasRect.top - 50
-      };
-
-      console.log('Drop position:', position);
-
-      // Calculate optimal position to avoid overlaps
-      const optimalPosition = calculateOptimalPosition(nodes, position);
-      console.log('Optimal position:', optimalPosition);
-
-      // Create new node
-      const newNode = createNodeFromComponent(component, optimalPosition);
-      console.log('Created new node:', newNode);
-
-      // Add node to canvas
-      setNodes(nds => [...nds, newNode]);
-
-    } catch (error) {
-      console.error('Failed to drop component:', error);
-    }
-  }, [nodes, setNodes, getComponentByType]);
-
-  // Handle node deletion
-  const handleDeleteNode = useCallback((nodeId: string) => {
-    setNodes(nds => nds.filter(n => n.id !== nodeId));
-    setEdges(eds => eds.filter(e => e.source !== nodeId && e.target !== nodeId));
-    if (selectedNodeId === nodeId) {
-      setSelectedNodeId(null);
-      onNodeSelect?.(null);
-    }
-  }, [setNodes, setEdges, selectedNodeId, onNodeSelect]);
-
-  // Handle edge deletion
-  const handleDeleteEdge = useCallback((edgeId: string) => {
-    setEdges(eds => eds.filter(e => e.id !== edgeId));
-    if (selectedEdgeId === edgeId) {
-      setSelectedEdgeId(null);
-      onEdgeSelect?.(null);
-    }
-  }, [setEdges, selectedEdgeId, onEdgeSelect]);
-
- 
-  // const handleKeyDown = useCallback((event: KeyboardEvent) => {
-  //   if (event.key === 'Delete' ) {
-  //     if (selectedNodeId) {
-  //       handleDeleteNode(selectedNodeId);
-  //     } else if (selectedEdgeId) {
-  //       handleDeleteEdge(selectedEdgeId);
-  //     }
-  //   }
-  // }, [selectedNodeId, selectedEdgeId, handleDeleteNode, handleDeleteEdge]);
-
-  // Add event listeners - DISABLED to prevent accidental deletion
-  // React.useEffect(() => {
-  //   document.addEventListener('keydown', handleKeyDown);
-  //   return () => {
-  //     document.removeEventListener('keydown', handleKeyDown);
-  //   };
-  // }, [handleKeyDown]);
+    setNodes(nds => [...nds, createNodeFromComponent(component, position)]);
+  }, [nodes, setNodes, getComponentByType, screenToFlowPosition]);
 
   // Handle node updates from properties panel
   const handleNodeUpdate = React.useCallback((nodeId: string, data: Partial<CustomNodeData>) => {
-    setNodes(prevNodes => 
-      prevNodes.map(node => 
-        node.id === nodeId 
+    setNodes(prevNodes =>
+      prevNodes.map(node =>
+        node.id === nodeId
           ? { ...node, data: { ...node.data, ...data } }
           : node
       )
     );
-  }, []);
+  }, [setNodes]);
 
-  const handleEdgeUpdate = React.useCallback((edgeId: string, data: Partial<CustomEdgeData>) => {
-    setEdges(prevEdges => 
-      prevEdges.map(edge => 
-        edge.id === edgeId 
-          ? { ...edge, data: { ...edge.data, ...data } as CustomEdgeData }
-          : edge
-      )
-    );
-  }, []);
-
-  // Pass update functions to parent via refs
+  // Pass the update function to the parent via ref
   React.useEffect(() => {
     if (updateNodeRef) {
       updateNodeRef.current = handleNodeUpdate;
     }
-    if (updateEdgeRef) {
-      updateEdgeRef.current = handleEdgeUpdate;
-    }
-  }, [handleNodeUpdate, handleEdgeUpdate, updateNodeRef, updateEdgeRef]);
-
-  // Notify parent of changes (but prevent callback loops during external loads)
-  React.useEffect(() => {
-    // Only notify if not loading externally and callback exists
-    if (!isLoadingExternal.current && onArchitectureChange && nodes.length > 0) {
-      console.log('FlowCanvas: Notifying parent of changes - nodes:', nodes.length, 'edges:', edges.length);
-      onArchitectureChange(nodes, edges);
-    }
-  }, [nodes, edges]);
+  }, [handleNodeUpdate, updateNodeRef]);
 
   // Update node selection highlighting
   const nodesWithSelection = useMemo(() => {
@@ -317,48 +329,38 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   // Update edge selection highlighting with gradient animated styling
   const edgesWithSelection = useMemo(() => {
-    return edges.map(edge => ({
-      ...edge,
-      selected: edge.id === selectedEdgeId,
-      type: 'smoothstep', // Use smoothstep for curved edges
-      animated: true, // Enable animation
-      style: {
-        ...edge.style,
-        stroke: edge.id === selectedEdgeId 
-          ? 'url(#edge-gradient-selected)' 
-          : 'url(#edge-gradient)',
-        strokeWidth: edge.id === selectedEdgeId ? 2.5 : 2,
-        opacity: 0.8
-      }
-    }));
+    return edges.map(edge => {
+      const selected = edge.id === selectedEdgeId;
+      // Connections explicitly marked unencrypted are drawn dashed
+      const encrypted = edge.data?.encrypted ?? edge.data?.properties?.encrypted;
+      return {
+        ...edge,
+        selected,
+        type: 'smoothstep',
+        animated: false,
+        markerEnd: selected ? EDGE_MARKER_SELECTED : EDGE_MARKER,
+        style: {
+          ...edge.style,
+          stroke: selected ? EDGE_COLOR_SELECTED : EDGE_COLOR,
+          strokeWidth: selected ? 2 : 1.5,
+          strokeDasharray: encrypted === false ? '5 4' : undefined,
+          opacity: 1
+        }
+      };
+    });
   }, [edges, selectedEdgeId]);
 
+  const componentCount = nodes.filter(node => !isZoneNode(node)).length;
+  const zoneCount = nodes.length - componentCount;
+  const connectionCount = edges.length;
+
   return (
-    <div 
-      ref={canvasRef}
-      className={`flex-1 h-full bg-gray-900 ${className}`}
+    <div
+      className={`h-full flex-1 bg-canvas ${className}`}
       onDrop={handleDrop}
       onDragOver={handleDragOver}
-      style={{
-        background: 'linear-gradient(135deg, #0f0f23 0%, #1a1a2e 50%, #16213e 100%)'
-      }}
     >
-      {/* SVG Gradient Definitions for Edges */}
-      <svg style={{ position: 'absolute', width: 0, height: 0 }}>
-        <defs>
-          <linearGradient id="edge-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" style={{ stopColor: '#ec4899', stopOpacity: 1 }} />
-            <stop offset="50%" style={{ stopColor: '#8b5cf6', stopOpacity: 1 }} />
-            <stop offset="100%" style={{ stopColor: '#3b82f6', stopOpacity: 1 }} />
-          </linearGradient>
-          <linearGradient id="edge-gradient-selected" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" style={{ stopColor: '#f472b6', stopOpacity: 1 }} />
-            <stop offset="50%" style={{ stopColor: '#a78bfa', stopOpacity: 1 }} />
-            <stop offset="100%" style={{ stopColor: '#60a5fa', stopOpacity: 1 }} />
-          </linearGradient>
-        </defs>
-      </svg>
-
+      <ZoneActionsContext.Provider value={zoneActions}>
       <ReactFlow
         nodes={nodesWithSelection}
         edges={edgesWithSelection}
@@ -366,14 +368,20 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onNodeClick={handleNodeClick}
+        onNodeDragStart={handleNodeDragStart}
+        onNodeDrag={handleNodeDrag}
+        onNodeDragStop={handleNodeDragStop}
+        elevateNodesOnSelect={false}
         onEdgeClick={handleEdgeClick}
         onPaneClick={handlePaneClick}
         nodeTypes={nodeTypes}
         fitView
-        fitViewOptions={{ padding: 50 }}
+        fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
         selectionMode={SelectionMode.Partial}
         multiSelectionKeyCode="shift"
-        deleteKeyCode={null}
+        onNodesDelete={handleNodesDelete}
+        onEdgesDelete={handleEdgesDelete}
+        deleteKeyCode={deleteEnabled ? DELETE_KEYS : null}
         snapToGrid
         snapGrid={[20, 20]}
         attributionPosition="bottom-left"
@@ -386,140 +394,79 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         connectOnClick={false}
         edgesUpdatable={true}
         edgesFocusable={true}
-        style={{
-          background: 'transparent'
-        }}
-        connectionLineStyle={{
-          stroke: 'url(#edge-gradient)',
-          strokeWidth: 2.5
-        }}
-        defaultEdgeOptions={{
-          style: {
-            stroke: 'url(#edge-gradient)',
-            strokeWidth: 2
-          },
-          type: 'smoothstep',
-          animated: true
-        }}
+        style={{ background: 'transparent' }}
+        connectionLineStyle={{ stroke: '#818cf8', strokeWidth: 2 }}
+        defaultEdgeOptions={{ type: 'smoothstep', markerEnd: EDGE_MARKER, style: { stroke: EDGE_COLOR, strokeWidth: 1.5 } }}
       >
-        {/* Enhanced Background with grid pattern */}
-        <Background 
-          variant={BackgroundVariant.Dots}//can select the backrgrund type here
-          gap={24}
-          size={2}
-          color="#2d3748"
-          style={{
-            backgroundColor: 'transparent'
-          }}
-        />
-        
-        {/* Dark themed controls */}
-        <Controls 
-          showZoom
-          showFitView
-          showInteractive
-          position="top-right"
-          style={{
-            backgroundColor: '#1a202c',
-            border: '1px solid #4a5568',
-            borderRadius: '12px',
-            padding: '8px'
-          }}
-        />
-        
-        {/* Enhanced Mini map */}
-        <MiniMap 
-          nodeColor={(node) => {
-            switch (node.data?.category) {
-              case 'security': return '#ef4444'
-              case 'compute': return '#3b82f6'
-              case 'network': return '#10b981'
-              case 'data': return '#f59e0b'
-              case 'endpoints': return '#6366f1'
-              case 'infrastructure': return '#8b5cf6'
-              default: return '#6b7280'
-            }
-          }}
-          maskColor="rgba(26, 32, 44, 0.8)"
-          position="bottom-right"
-          style={{
-            backgroundColor: '#1a202c',
-            border: '1px solid #4a5568',
-            borderRadius: '12px',
-            overflow: 'hidden'
-          }}
-          pannable
-          zoomable
-        />
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#27272a" />
 
-        {/* Professional info panel */}
-        <Panel position="top-left" className="text-white">
-          <div className="bg-gray-800/90 backdrop-blur-sm border border-gray-600 rounded-xl p-4 shadow-2xl max-w-sm">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-3 h-3 bg-green-400 rounded-full animate-pulse"></div>
-              <span className="text-sm font-medium text-gray-300">Architecture Canvas</span>
-            </div>
-            <div className="text-xs text-gray-400 space-y-1">
-              <div className="flex justify-between">
-                <span>Nodes:</span>
-                <span className="text-blue-400 font-mono">{nodes.length}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Connections:</span>
-                <span className="text-purple-400 font-mono">{edges.length}</span>
-              </div>
-              {selectedNodeId && (
-                <div className="flex justify-between">
-                  <span>Selected:</span>
-                  <span className="text-green-400 font-mono">Node</span>
-                </div>
+        <Controls showZoom showFitView showInteractive={false} position="bottom-left" />
+
+        {nodes.length > 0 && (
+          <MiniMap
+            nodeColor={(node) => (isZoneNode(node) ? 'rgba(161, 161, 170, 0.12)' : categoryColor(node.data?.category).hex)}
+            nodeStrokeWidth={0}
+            nodeBorderRadius={6}
+            maskColor="rgba(8, 9, 12, 0.72)"
+            position="bottom-right"
+            style={{ width: 168, height: 112 }}
+            pannable
+            zoomable
+          />
+        )}
+
+        {nodes.length > 0 && (
+          <Panel position="top-left">
+            <div className="flex items-center gap-3 rounded-lg border border-line bg-surface/90 px-3 py-1.5 text-[12px] text-zinc-400 shadow-lg backdrop-blur">
+              <span><span className="font-medium tabular-nums text-zinc-100">{componentCount}</span> components</span>
+              <span className="h-3 w-px bg-line-strong" />
+              <span><span className="font-medium tabular-nums text-zinc-100">{connectionCount}</span> connections</span>
+              {zoneCount > 0 && (
+                <>
+                  <span className="h-3 w-px bg-line-strong" />
+                  <span><span className="font-medium tabular-nums text-zinc-100">{zoneCount}</span> {zoneCount === 1 ? 'zone' : 'zones'}</span>
+                </>
               )}
-              {selectedEdgeId && (
-                <div className="flex justify-between">
-                  <span>Selected:</span>
-                  <span className="text-yellow-400 font-mono">Edge</span>
-                </div>
+              {(selectedNodeId || selectedEdgeId) && (
+                <>
+                  <span className="h-3 w-px bg-line-strong" />
+                  <span className="text-indigo-300">{selectedEdgeId ? 'Connection selected' : nodes.some(node => node.id === selectedNodeId && isZoneNode(node)) ? 'Zone selected' : 'Component selected'}</span>
+                </>
               )}
             </div>
-          </div>
-        </Panel>
-
-        {/* Grid overlay for professional look */}
-        <Panel position="bottom-left" className="pointer-events-none">
-          <div className="text-xs text-gray-500 font-mono bg-gray-800/50 px-2 py-1 rounded">
-            Grid: 20px | Zoom: Auto
-          </div>
-        </Panel>
+          </Panel>
+        )}
       </ReactFlow>
+      </ZoneActionsContext.Provider>
 
-      {/* Instructions overlay */}
       {nodes.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="text-center p-8 bg-gray-800/90 backdrop-blur-md rounded-2xl border border-gray-600 shadow-2xl max-w-md">
-            <div className="text-6xl mb-6 animate-pulse">🏗️</div>
-            <h3 className="text-xl font-bold text-white mb-3">
-              Start Building Your Architecture
-            </h3>
-            <p className="text-gray-300 mb-6 leading-relaxed">
-              Drag components from the sidebar to build your system architecture.
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
+          <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-line bg-surface/95 p-7 text-center shadow-2xl backdrop-blur">
+            <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-accent-soft ring-1 ring-indigo-400/25">
+              <Boxes className="h-5 w-5 text-indigo-300" />
+            </div>
+            <h3 className="text-[15px] font-semibold text-zinc-50">Start Building Your Architecture</h3>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-zinc-400">
+              Drag components from the library, start from a template, or describe the system you want.
             </p>
-            <div className="space-y-3 text-sm text-gray-400">
-              <div className="flex items-center justify-center gap-2">
-                <div className="w-2 h-2 bg-blue-400 rounded-full"></div>
-                <span>Drag components to add them</span>
+            {(onOpenTemplates || onOpenQuickStart) && (
+              <div className="mt-5 flex justify-center gap-2">
+                {onOpenTemplates && (
+                  <Button size="sm" variant="secondary" onClick={onOpenTemplates}>
+                    <LayoutTemplate className="h-4 w-4" /> Browse templates
+                  </Button>
+                )}
+                {onOpenQuickStart && (
+                  <Button size="sm" onClick={onOpenQuickStart}>
+                    <Sparkles className="h-4 w-4" /> Describe a system
+                  </Button>
+                )}
               </div>
-              <div className="flex items-center justify-center gap-2">
-                <div className="w-2 h-2 bg-purple-400 rounded-full"></div>
-                <span>Click to select and configure</span>
-              </div>
-              <div className="flex items-center justify-center gap-2">
-                <div className="w-2 h-2 bg-green-400 rounded-full"></div>
-                <span>Connect components to show relationships</span>
-              </div>
-              <div className="flex items-center justify-center gap-2">
-                <div className="w-2 h-2 bg-yellow-400 rounded-full"></div>
-                <span>Use toolbar buttons to manage components</span>
-              </div>
+            )}
+            <div className="mt-6 grid grid-cols-3 gap-2 border-t border-line pt-5 text-[11px] text-zinc-500">
+              <div className="flex flex-col items-center gap-1.5"><MousePointer2 className="h-4 w-4 text-zinc-400" />Drag to add</div>
+              <div className="flex flex-col items-center gap-1.5"><Cable className="h-4 w-4 text-zinc-400" />Drag handles to connect</div>
+              <div className="flex flex-col items-center gap-1.5"><Delete className="h-4 w-4 text-zinc-400" />Delete removes</div>
             </div>
           </div>
         </div>

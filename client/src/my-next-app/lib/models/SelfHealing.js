@@ -4,7 +4,7 @@
  * Based on healing functionality in the application
  */
 
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 
 // Vulnerability Detection Schema
 const VulnerabilitySchema = new mongoose.Schema({
@@ -248,7 +248,6 @@ const SelfHealingSchema = new mongoose.Schema({
 
 // Indexes for performance
 SelfHealingSchema.index({ user_id: 1, initiated_at: -1 });
-SelfHealingSchema.index({ healing_session_id: 1 });
 SelfHealingSchema.index({ 'original_architecture.id': 1 });
 SelfHealingSchema.index({ healing_status: 1 });
 SelfHealingSchema.index({ user_decision: 1 });
@@ -337,7 +336,8 @@ SelfHealingSchema.statics.generateHealingSessionId = function(architectureId, tr
 };
 
 // Pre-save middleware
-SelfHealingSchema.pre('save', function(next) {
+// Runs before validation, because healing_session_id is required
+SelfHealingSchema.pre('validate', function(next) {
   this.updated_at = new Date();
   
   // Auto-generate healing_session_id if not provided
@@ -351,7 +351,8 @@ SelfHealingSchema.pre('save', function(next) {
   next();
 });
 
-module.exports = mongoose.model('SelfHealing', SelfHealingSchema);
+// Reuse the compiled model across dev hot reloads instead of redefining it
+export default mongoose.models.SelfHealing || mongoose.model('SelfHealing', SelfHealingSchema);
 
 /*
 Example Usage:

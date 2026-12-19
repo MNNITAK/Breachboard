@@ -3,6 +3,8 @@
  * Based on at.json attack catalog structure
  */
 
+import type { BackendNode, BackendConnection } from '../utils/architectureConversion';
+
 export type AttackCategory =
   | 'reconnaissance'
   | 'initial_access'
@@ -176,6 +178,9 @@ export interface AttackData {
   attacks: AttackDefinition[];
 }
 
+/** A value the user can enter for an attack parameter. */
+export type AttackParameterValue = string | number | boolean | string[] | undefined;
+
 /**
  * User-Configured Attack Instance
  */
@@ -185,7 +190,7 @@ export interface ConfiguredAttack {
   category: AttackCategory;
   configured_at: string;
   parameters: {
-    [key: string]: any; // Actual values filled by user
+    [key: string]: AttackParameterValue; // Actual values filled by user
   };
 }
 
@@ -224,8 +229,8 @@ export interface SuggestedArchitecture {
       description: string;
       parent_architecture_id?: string; // Reference to original
     };
-    components: any[]; // Node data
-    connections: any[]; // Edge data
+    components: BackendNode[];
+    connections: BackendConnection[];
   };
   change_summary: {
     total_changes: number;
@@ -256,7 +261,8 @@ export interface SuggestedArchitecture {
     attack_id: string;
     attack_name: string;
     prevented: boolean;
-    mitigation_techniques: string[];
+    /** Plain strings from the rule engine; objects with an `action` from older backends. */
+    mitigation_techniques: Array<string | { action?: string }>;
   };
 }
 

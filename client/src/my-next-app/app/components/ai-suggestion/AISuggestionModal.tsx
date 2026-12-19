@@ -1,11 +1,51 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
+import { AlertCircle, Bot, LayoutTemplate, Loader2, Sparkles } from 'lucide-react';
+import { errorMessage, postJson } from '../../config/api';
+import { useAiStatus } from '../../config/ai';
+import { BackendConnection, BackendNode } from '../../utils/architectureConversion';
+import { Modal } from '../ui/modal';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { cn } from '../../utils/cn';
+
+export interface GeneratedArchitecture {
+  metadata?: { company_name?: string };
+  nodes: BackendNode[];
+  connections: BackendConnection[];
+}
+
+/** The backend wraps the architecture in `{ architecture }`; older builds return it bare. */
+type GenerateResponse =
+  | GeneratedArchitecture
+  | { architecture: GeneratedArchitecture; adjustments?: string[] };
+
+const MAX_PROMPT_LENGTH = 1000;
+
+const EXAMPLE_PROMPTS = [
+  {
+    label: 'E-commerce',
+    prompt: 'E-commerce platform with web servers, product database, payment gateway, and user authentication',
+  },
+  {
+    label: 'Healthcare',
+    prompt: 'Healthcare system with patient records database, secure API, HIPAA-compliant storage, and mobile access',
+  },
+  {
+    label: 'Multi-tenant SaaS',
+    prompt: 'SaaS application with multi-tenant architecture, microservices, Redis cache, and monitoring',
+  },
+  {
+    label: 'Trading platform',
+    prompt: 'Financial trading platform with real-time data feeds, high-frequency trading servers, and backup systems',
+  },
+];
 
 interface AISuggestionModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onArchitectureGenerated: (architecture: any) => void;
+  onArchitectureGenerated: (architecture: GeneratedArchitecture) => void;
 }
 
 export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
@@ -16,6 +56,9 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
   const [prompt, setPrompt] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState('');
+  const promptId = useId();
+  const ai = useAiStatus();
+  const useAi = ai.enabled && ai.features.includes('generate-architecture');
 
   if (!isOpen) return null;
 
@@ -29,169 +72,190 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
     setError('');
 
     try {
-      const response = await fetch('http://localhost:5000/api/generate-architecture', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ prompt: prompt.trim() })
-      });
+      // With an AI deployment configured the model drafts the diagram (validated by the backend);
+      // otherwise the backend picks a starter template by keyword.
+      const result = await postJson<GenerateResponse>(
+        useAi ? 'ai/generate-architecture' : 'generate-architecture',
+        { prompt: prompt.trim() }
+      );
+      const architecture = 'architecture' in result ? result.architecture : result;
 
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.detail || 'Failed to generate architecture');
+      if (!Array.isArray(architecture?.nodes) || architecture.nodes.length === 0) {
+        throw new Error('The backend did not return any components for that description.');
       }
 
-      const result = await response.json();
-      console.log('Generated architecture result:', result);
-      
-      // Extract the architecture from the response wrapper
-      const architecture = result.architecture || result;
-      
-      onArchitectureGenerated(architecture);
+      onArchitectureGenerated({ ...architecture, connections: architecture.connections ?? [] });
       setPrompt('');
       onClose();
-
-    } catch (err: any) {
-      console.error('Generation error:', err);
-      setError(err.message || 'Failed to generate architecture');
+    } catch (err) {
+      setError(errorMessage(err));
     } finally {
       setIsGenerating(false);
     }
   };
 
-  const examplePrompts = [
-    "E-commerce platform with web servers, product database, payment gateway, and user authentication",
-    "Healthcare system with patient records database, secure API, HIPAA-compliant storage, and mobile access",
-    "SaaS application with multi-tenant architecture, microservices, Redis cache, and monitoring",
-    "Financial trading platform with real-time data feeds, high-frequency trading servers, and backup systems"
-  ];
+  const modelName = ai.deployment || 'the model';
+  const canSubmit = prompt.trim().length > 0 && !isGenerating;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-white rounded-lg shadow-2xl w-full max-w-3xl max-h-[90vh] overflow-hidden">
-        {/* Header */}
-        <div className="bg-gradient-to-r from-purple-600 to-pink-600 text-white px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-3xl">🤖</span>
-            <div>
-              <h2 className="text-2xl font-bold">AI Architecture Suggestion</h2>
-              <p className="text-purple-100 text-sm">Describe your system and let AI design it for you</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-white hover:text-purple-100 text-2xl font-bold"
-            disabled={isGenerating}
-          >
-            ×
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[calc(90vh-180px)]">
-          {/* Instructions */}
-          <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 mb-6">
-            <h3 className="font-semibold text-purple-900 mb-2">💡 How to use:</h3>
-            <ul className="text-sm text-purple-800 space-y-1">
-              <li>• Describe your company type and what it does</li>
-              <li>• Mention key components (databases, APIs, servers, etc.)</li>
-              <li>• Include any special requirements (security, performance, compliance)</li>
-              <li>• The AI will generate a complete architecture diagram for you</li>
-            </ul>
-          </div>
-
-          {/* Prompt Input */}
-          <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Describe Your Architecture
-            </label>
-            <textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Example: I need an e-commerce platform with web servers, product catalog database, Redis cache for sessions, payment gateway integration, and secure user authentication..."
-              className="w-full h-40 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent resize-none"
-              disabled={isGenerating}
-            />
-            <div className="text-sm text-gray-500 mt-1">
-              {prompt.length} / 1000 characters
-            </div>
-          </div>
-
-          {/* Example Prompts */}
-          <div className="mb-6">
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              💡 Quick Examples (click to use):
-            </label>
-            <div className="space-y-2">
-              {examplePrompts.map((example, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setPrompt(example)}
-                  className="w-full text-left px-4 py-2 bg-gray-50 hover:bg-purple-50 border border-gray-200 hover:border-purple-300 rounded-lg text-sm transition-colors"
-                  disabled={isGenerating}
-                >
-                  {example}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Error Display */}
-          {error && (
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
-              <div className="flex items-start gap-2">
-                <span className="text-red-600 text-xl">⚠️</span>
-                <div>
-                  <h4 className="font-semibold text-red-900">Error</h4>
-                  <p className="text-sm text-red-800">{error}</p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Generation Status */}
-          {isGenerating && (
-            <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
-              <div className="flex items-center gap-3">
-                <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"></div>
-                <div>
-                  <h4 className="font-semibold text-blue-900">Generating Architecture...</h4>
-                  <p className="text-sm text-blue-800">AI is analyzing your requirements and designing the system</p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="bg-gray-50 px-6 py-4 flex justify-end gap-3 border-t">
-          <button
-            onClick={onClose}
-            className="px-6 py-2 text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 font-medium"
-            disabled={isGenerating}
-          >
+    <Modal
+      onClose={onClose}
+      icon={Sparkles}
+      tone="accent"
+      size="md"
+      dismissible={!isGenerating}
+      title={useAi ? 'Generate an Architecture with AI' : 'Quick Start from a Description'}
+      description={
+        useAi
+          ? `Describe your system and ${modelName} drafts the diagram`
+          : 'Describe your system and get a matching starter architecture'
+      }
+      headerExtra={
+        useAi ? (
+          <Badge tone="accent">
+            <Bot className="h-3 w-3" />
+            AI model
+          </Badge>
+        ) : (
+          <Badge tone="neutral">
+            <LayoutTemplate className="h-3 w-3" />
+            Template match
+          </Badge>
+        )
+      }
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={isGenerating}>
             Cancel
-          </button>
-          <button
-            onClick={handleGenerate}
-            disabled={!prompt.trim() || isGenerating}
-            className="px-6 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-          >
+          </Button>
+          <Button variant="primary" onClick={handleGenerate} disabled={!canSubmit}>
             {isGenerating ? (
               <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                <Loader2 className="h-4 w-4 animate-spin" />
                 Generating...
               </>
             ) : (
               <>
-                <span>🤖</span>
+                <Sparkles className="h-4 w-4" />
                 Generate Architecture
               </>
             )}
-          </button>
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-5">
+        {/* How the description is used */}
+        <div className="flex items-start gap-3 rounded-lg border border-indigo-400/20 bg-indigo-500/[0.07] px-3.5 py-3 text-[13px] leading-relaxed text-indigo-100/90">
+          {useAi ? (
+            <Bot className="mt-0.5 h-4 w-4 shrink-0 text-indigo-300" />
+          ) : (
+            <LayoutTemplate className="mt-0.5 h-4 w-4 shrink-0 text-indigo-300" />
+          )}
+          <p>
+            {useAi ? (
+              <>
+                <span className="font-medium text-indigo-200">{ai.deployment || 'A language model'}</span> drafts the
+                diagram from your description, using only components from the library. Review it before relying on it.
+              </>
+            ) : (
+              <>
+                A starter template is chosen from keywords in your description (e-commerce, healthcare, banking, or a
+                general web app). Configure an AI deployment to have a model draft the diagram instead.
+              </>
+            )}
+          </p>
         </div>
+
+        {/* Prompt */}
+        <div>
+          <label htmlFor={promptId} className="mb-1.5 block text-[13px] font-medium text-zinc-200">
+            Describe your architecture
+          </label>
+          <textarea
+            id={promptId}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value.slice(0, MAX_PROMPT_LENGTH))}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && canSubmit) {
+                e.preventDefault();
+                void handleGenerate();
+              }
+            }}
+            maxLength={MAX_PROMPT_LENGTH}
+            rows={6}
+            placeholder="e.g. An e-commerce platform with web servers, a product catalog database, Redis for sessions, a payment gateway and secure user login"
+            className="w-full resize-none rounded-lg border border-line-strong bg-surface-2 px-3 py-2 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/25 disabled:opacity-60"
+            disabled={isGenerating}
+          />
+          <div className="mt-1.5 flex items-center justify-between text-xs text-zinc-500">
+            <span>Mention the kind of company, key components and any compliance or security needs.</span>
+            <span className={cn('shrink-0 pl-3 font-mono tabular-nums', prompt.length >= MAX_PROMPT_LENGTH && 'text-amber-300')}>
+              {prompt.length}/{MAX_PROMPT_LENGTH}
+            </span>
+          </div>
+        </div>
+
+        {/* Examples */}
+        <div>
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">Try an example</p>
+          <div className="flex flex-wrap gap-2">
+            {EXAMPLE_PROMPTS.map((example) => {
+              const active = prompt === example.prompt;
+              return (
+                <button
+                  key={example.label}
+                  type="button"
+                  title={example.prompt}
+                  onClick={() => {
+                    setPrompt(example.prompt);
+                    setError('');
+                  }}
+                  disabled={isGenerating}
+                  className={cn(
+                    'h-7 rounded-full border px-3 text-xs font-medium transition-colors disabled:opacity-40',
+                    active
+                      ? 'border-indigo-400/50 bg-accent-soft text-indigo-200'
+                      : 'border-line-strong bg-surface-2 text-zinc-300 hover:bg-surface-3 hover:text-zinc-100'
+                  )}
+                >
+                  {example.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-lg border border-red-400/25 bg-red-500/[0.07] px-3.5 py-3 text-[13px] text-red-200"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
+            <div>
+              <p className="font-medium text-red-100">Could not generate an architecture</p>
+              <p className="mt-0.5 text-red-200/90">{error}</p>
+            </div>
+          </div>
+        )}
+
+        {isGenerating && (
+          <div
+            role="status"
+            className="flex items-center gap-3 rounded-lg border border-line bg-surface-2 px-3.5 py-3 text-[13px]"
+          >
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-indigo-300" />
+            <div>
+              <p className="font-medium text-zinc-200">Generating architecture</p>
+              <p className="text-zinc-400">
+                {useAi
+                  ? 'The model is drafting your architecture. This usually takes 10 to 30 seconds.'
+                  : 'Matching your description to a starter template and loading the system.'}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </Modal>
   );
 };

@@ -1,7 +1,39 @@
 "use client";
 
 import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  Coins,
+  FileDown,
+  FileText,
+  Loader2,
+  Lock,
+  RotateCcw,
+  ScanSearch,
+  ShieldCheck,
+  ShieldPlus,
+  Target,
+  TrendingDown,
+  Wand2,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react';
 import { CustomNode, CustomEdge } from '../../types';
+import { API_BASE_URL, errorMessage, postJson } from '../../config/api';
+import {
+  BackendConnection,
+  BackendNode,
+  flowToHealingArchitecture,
+} from '../../utils/architectureConversion';
+import { downloadHealingReport } from '../../utils/healingReport';
+import { Modal } from '../ui/modal';
+import { Button } from '../ui/button';
+import { Badge, SeverityBadge, SEVERITY_COLORS, type BadgeTone } from '../ui/badge';
+import { categoryColor, componentIcon, typeLabel } from '../../utils/componentVisuals';
+import { getComponentByType } from '../../utils/componentRegistry';
+import { cn } from '../../utils/cn';
 
 interface HealingModalProps {
   isOpen: boolean;
@@ -10,7 +42,8 @@ interface HealingModalProps {
     nodes: CustomNode[];
     edges: CustomEdge[];
   };
-  onHealingComplete: (result: HealingResult) => void;
+  /** Called when the user asks to review the healed architecture side by side. */
+  onViewComparison: (result: HealingResult) => void;
 }
 
 
@@ -20,7 +53,10 @@ export interface HealingResult {
     analysis_timestamp: string;
     total_vulnerabilities_found: number;
     overall_risk_score: number;
+    /** Risk score of the proposed architecture, measured by re-scanning it. */
+    risk_score_after?: number;
     security_posture: string;
+    security_posture_after?: string;
     mitigations_applied: number;
   };
   vulnerability_analysis: {
@@ -48,9 +84,9 @@ export interface HealingResult {
   };
   healed_architecture: {
     id: string;
-    metadata: any;
-    nodes: any[];
-    connections: any[];
+    metadata: Record<string, unknown>;
+    nodes: BackendNode[];
+    connections: BackendConnection[];
   };
   recommendations: {
     immediate_actions: Array<{
@@ -60,10 +96,10 @@ export interface HealingResult {
       cost: string;
       impact: string;
     }>;
-    short_term_improvements: any[];
-    long_term_initiatives: any[];
-    monitoring_guidelines: any[];
-    compliance_requirements: any[];
+    short_term_improvements: unknown[];
+    long_term_initiatives: unknown[];
+    monitoring_guidelines: unknown[];
+    compliance_requirements: unknown[];
     estimated_total_cost: string;
     implementation_timeline: string;
     risk_reduction: string;
@@ -72,448 +108,505 @@ export interface HealingResult {
     components_added: number;
     connections_modified: number;
     security_controls_added: string[];
+    /** One line per added control, then one for encrypted connections. */
+    improvements?: string[];
   };
 }
 
 type HealingStage = 'idle' | 'analyzing' | 'generating' | 'complete' | 'error';
 
+// ---------- helpers shared with the comparison view ----------
 
+const finite = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
 
+/** 72.456 -> "72.5", 40 -> "40" */
+export const formatScore = (value: number): string => String(Math.round(value * 10) / 10);
+
+/** Severity tone for a 0-100 risk score. */
+export function riskTone(score: number): 'critical' | 'high' | 'medium' | 'low' {
+  if (score >= 80) return 'critical';
+  if (score >= 60) return 'high';
+  if (score >= 40) return 'medium';
+  return 'low';
+}
+
+export interface RiskStory {
+  before: number | null;
+  after: number | null;
+  /** Percentage reduction, 0-100 */
+  reductionPct: number | null;
+  postureBefore: string | null;
+  postureAfter: string | null;
+}
+
+/** Before/after risk, using the measured re-scan when the backend sent it. */
+export function riskStory(result: HealingResult): RiskStory {
+  const before =
+    finite(result.healing_summary?.overall_risk_score) ?? finite(result.vulnerability_analysis?.overall_risk_score);
+  const parsedPct = Number.parseFloat(String(result.recommendations?.risk_reduction ?? '').replace('%', ''));
+  let after = finite(result.healing_summary?.risk_score_after);
+  let reductionPct: number | null = Number.isFinite(parsedPct) ? parsedPct : null;
+  if (after === null && before !== null && reductionPct !== null) {
+    after = Math.max(0, before * (1 - reductionPct / 100));
+  }
+  if (reductionPct === null && before !== null && after !== null && before > 0) {
+    reductionPct = ((before - after) / before) * 100;
+  }
+  return {
+    before,
+    after,
+    reductionPct,
+    postureBefore: result.healing_summary?.security_posture || result.vulnerability_analysis?.security_posture || null,
+    postureAfter: result.healing_summary?.security_posture_after || null,
+  };
+}
+
+export interface HealingChange {
+  key: string;
+  icon: LucideIcon;
+  tile: string;
+  iconClass: string;
+  title: string;
+  detail?: string;
+}
+
+/** The concrete changes the proposal makes, as display rows. */
+export function healingChanges(result: HealingResult): HealingChange[] {
+  const summary = result.changes_summary;
+  const controls = summary?.security_controls_added ?? [];
+  const improvements = summary?.improvements ?? [];
+  const rows: HealingChange[] = controls.map((type, index) => {
+    const category = getComponentByType(type)?.category ?? 'security';
+    const color = categoryColor(category);
+    return {
+      key: `control-${type}-${index}`,
+      icon: componentIcon(type, category),
+      tile: color.tile,
+      iconClass: color.text,
+      title: `Add ${typeLabel(type)}`,
+      detail: improvements[index],
+    };
+  });
+  const encrypted = finite(summary?.connections_modified) ?? 0;
+  if (encrypted > 0) {
+    rows.push({
+      key: 'encrypt',
+      icon: Lock,
+      tile: 'bg-emerald-500/12 ring-emerald-400/25',
+      iconClass: 'text-emerald-300',
+      title: `Encrypt ${encrypted} connection${encrypted === 1 ? '' : 's'}`,
+      detail: improvements[controls.length] ?? 'Previously unencrypted traffic is moved to TLS.',
+    });
+  }
+  return rows;
+}
+
+const PRIORITY_TONE: Record<string, BadgeTone> = {
+  CRITICAL: 'critical',
+  HIGH: 'high',
+  MEDIUM: 'medium',
+  LOW: 'low',
+};
+
+const STEPS: Array<{ icon: LucideIcon; title: string; text: string }> = [
+  { icon: ScanSearch, title: 'Scan for vulnerabilities', text: 'Check the design against the OWASP, STRIDE and MITRE ATT&CK rule sets.' },
+  { icon: Target, title: 'Analyse exploit paths', text: 'Rate severity and impact, and find which components each attack reaches.' },
+  { icon: ShieldCheck, title: 'Propose a hardened design', text: 'Add the missing security controls and encrypt connections, then re-scan it.' },
+  { icon: FileText, title: 'Actionable report', text: 'Prioritised actions with cost and timeline estimates, exportable as PDF.' },
+];
+
+function StatCard({ icon: Icon, label, value, hint }: { icon: LucideIcon; label: string; value: React.ReactNode; hint?: string }) {
+  return (
+    <div className="rounded-xl border border-line bg-surface-2 p-4">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+        <Icon className="h-3.5 w-3.5" />
+        {label}
+      </div>
+      <div className="mt-2 text-lg font-semibold tabular-nums text-zinc-50">{value}</div>
+      {hint && <div className="mt-0.5 text-xs text-zinc-500">{hint}</div>}
+    </div>
+  );
+}
+
+function ScoreBar({ score }: { score: number }) {
+  return (
+    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+      <div
+        className="h-full rounded-full transition-[width] duration-500"
+        style={{ width: `${Math.min(100, Math.max(0, score))}%`, backgroundColor: SEVERITY_COLORS[riskTone(score)] }}
+      />
+    </div>
+  );
+}
+
+/** Risk score before and after, with the measured reduction between them. */
+export function RiskBeforeAfter({ story, compact = false }: { story: RiskStory; compact?: boolean }) {
+  if (story.before === null) return null;
+  return (
+    <div className={cn('grid items-stretch gap-3', compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-[1fr_auto_1fr]')}>
+      <div className="rounded-xl border border-line bg-surface-2 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">Risk now</span>
+          {story.postureBefore && <SeverityBadge severity={story.postureBefore} />}
+        </div>
+        <div className="mt-2 flex items-baseline gap-1">
+          <span className="text-2xl font-semibold tabular-nums text-zinc-50">{formatScore(story.before)}</span>
+          <span className="text-xs text-zinc-500">/ 100</span>
+        </div>
+        <ScoreBar score={story.before} />
+      </div>
+
+      {!compact && (
+        <div className="flex items-center justify-center">
+          {story.reductionPct !== null ? (
+            <div className="flex flex-col items-center gap-1 text-emerald-300">
+              <TrendingDown className="h-4 w-4" />
+              <span className="text-sm font-semibold tabular-nums">−{formatScore(story.reductionPct)}%</span>
+            </div>
+          ) : (
+            <ArrowRight className="h-4 w-4 text-zinc-500" />
+          )}
+        </div>
+      )}
+
+      {story.after !== null && (
+        <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.05] p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wider text-emerald-300/80">After healing</span>
+            {story.postureAfter && <SeverityBadge severity={story.postureAfter} />}
+          </div>
+          <div className="mt-2 flex items-baseline gap-1">
+            <span className="text-2xl font-semibold tabular-nums text-zinc-50">{formatScore(story.after)}</span>
+            <span className="text-xs text-zinc-500">/ 100</span>
+            {compact && story.reductionPct !== null && (
+              <span className="ml-auto flex items-center gap-1 text-[13px] font-semibold tabular-nums text-emerald-300">
+                <TrendingDown className="h-3.5 w-3.5" />−{formatScore(story.reductionPct)}%
+              </span>
+            )}
+          </div>
+          <ScoreBar score={story.after} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Rows describing each change the healing proposes. */
+export function ChangeList({ changes }: { changes: HealingChange[] }) {
+  if (changes.length === 0) {
+    return <p className="text-[13px] text-zinc-500">No changes were needed: the scan found nothing the healer can fix automatically.</p>;
+  }
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface-2">
+      {changes.map(({ key, icon: Icon, tile, iconClass, title, detail }) => (
+        <li key={key} className="flex items-start gap-3 px-4 py-3">
+          <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ring-1', tile)}>
+            <Icon className={cn('h-4 w-4', iconClass)} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-medium text-zinc-100">{title}</div>
+            {detail && <div className="mt-0.5 text-xs leading-relaxed text-zinc-400">{detail}</div>}
+          </div>
+          <Badge tone="success" className="mt-1">New</Badge>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * Mount this only while it is open: its state (stage, result) then resets each
+ * time, so it never shows a result for an architecture that has since changed.
+ */
 export const HealingModal: React.FC<HealingModalProps> = ({
   isOpen,
   onClose,
   architecture,
-  onHealingComplete
+  onViewComparison
 }) => {
   const [stage, setStage] = useState<HealingStage>('idle');
   const [progress, setProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState('');
   const [healingResult, setHealingResult] = useState<HealingResult | null>(null);
   const [error, setError] = useState<string>('');
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
 
   if (!isOpen) return null;
 
   const startHealing = async () => {
     try {
       setStage('analyzing');
-      setProgress(10);
-      setStatusMessage('🔍 Scanning architecture for vulnerabilities...');
+      setProgress(30);
+      setStatusMessage('Scanning the architecture and generating a secured design');
       setError('');
 
-      // Prepare architecture data
-      const architectureData = {
-        metadata: {
-          company_name: "Current Architecture",
-          version: "1.0",
-          created_at: new Date().toISOString()
-        },
-        nodes: architecture.nodes.map(node => ({
-          id: node.id,
-          component_type: node.data.component_type,
-          name: node.data.name || node.data.component_type,
-          position: node.position,
-          properties: node.data.properties || {}
-        })),
-        connections: architecture.edges.map(edge => ({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          type: edge.type || 'default',
-          properties: edge.data?.properties || {}
-        }))
-      };
-
-      setProgress(30);
-      setStatusMessage('🧪 Running all attack simulations...');
-
-      // Call backend healing endpoint
-      const response = await fetch('http://localhost:5000/api/heal', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          architecture: architectureData
-        })
+      const result = await postJson<HealingResult>('heal', {
+        architecture: flowToHealingArchitecture(architecture.nodes, architecture.edges)
       });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error('Backend error:', errorText);
-        throw new Error(`Healing failed: ${response.statusText} - ${errorText}`);
-      }
-
-      setProgress(60);
-      setStatusMessage('🛡️ Generating secure architecture...');
-
-      const result: HealingResult = await response.json();
-      console.log('Healing result received:', result);
-
-      setProgress(90);
-      setStatusMessage('📊 Preparing vulnerability report...');
-
-      await new Promise(resolve => setTimeout(resolve, 100));
 
       setProgress(100);
-      setStatusMessage('✅ Healing complete!');
-      setStage('complete');
+      setStatusMessage('Healing complete');
       setHealingResult(result);
-      onHealingComplete(result);
-
-    } catch (err: any) {
-      console.error('Healing error:', err);
+      setStage('complete');
+    } catch (err) {
       setStage('error');
-      setError(err.message || 'Failed to heal architecture');
-      setStatusMessage('❌ Healing failed');
+      setError(errorMessage(err));
+      setStatusMessage('Healing failed');
     }
   };
-
-
-
-  //get the pdf data from the healing function itself...do not call the whole process again
 
   const downloadPdfReport = async () => {
+    setIsDownloadingPdf(true);
+    setPdfError('');
     try {
-      setStatusMessage('📄 Generating PDF report...');
-      
-      const response = await fetch('http://localhost:5000/api/healing-report/pdf', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          architecture: {
-            nodes: architecture.nodes.map(node => ({
-              id: node.id,
-              component_type: node.data.type,
-              name: node.data.name,
-              properties: node.data.properties || {}
-            })),
-            connections: architecture.edges.map(edge => ({
-              source: edge.source,
-              target: edge.target,
-              connection_type: edge.data?.type || 'network',
-              properties: edge.data?.properties || {}
-            })),
-            metadata: {
-              id: 'architecture_1',
-              company_name: 'Current Architecture'
-            }
-          }
-        })
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to generate PDF');
-      }
-
-      // Get the PDF blob
-      const blob = await response.blob();
-      
-      // Create download link
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `insightx_healing_report_${new Date().toISOString().split('T')[0]}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      
-      // Cleanup
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
-      
-      setStatusMessage('✅ PDF downloaded successfully!');
-      
-    } catch (err: any) {
-      console.error('PDF download error:', err);
-      alert('Failed to download PDF report: ' + err.message);
+      await downloadHealingReport(architecture.nodes, architecture.edges);
+    } catch (err) {
+      setPdfError(`Could not download the PDF report: ${errorMessage(err)}`);
+    } finally {
+      setIsDownloadingPdf(false);
     }
   };
 
-  const getSeverityColor = (severity: string) => {
-    const colors: Record<string, string> = {
-      CRITICAL: 'text-red-600 bg-red-100',
-      HIGH: 'text-orange-600 bg-orange-100',
-      MEDIUM: 'text-yellow-600 bg-yellow-100',
-      LOW: 'text-blue-600 bg-blue-100'
-    };
-    return colors[severity] || 'text-gray-600 bg-gray-100';
-  };
+  const nameById = new Map(architecture.nodes.map((node) => [node.id, node.data?.name || node.id]));
+  const busy = stage === 'analyzing' || stage === 'generating';
 
-  const getRiskScoreColor = (score: number) => {
-    if (score >= 80) return 'text-red-600';
-    if (score >= 60) return 'text-orange-600';
-    if (score >= 40) return 'text-yellow-600';
-    return 'text-green-600';
-  };
+  let footer: React.ReactNode;
+  if (stage === 'complete' && healingResult) {
+    footer = (
+      <>
+        {pdfError && (
+          <span role="alert" className="mr-auto text-[13px] text-red-300">{pdfError}</span>
+        )}
+        <Button variant="secondary" onClick={downloadPdfReport} disabled={isDownloadingPdf}>
+          {isDownloadingPdf ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+          {isDownloadingPdf ? 'Preparing report…' : 'Download Report (PDF)'}
+        </Button>
+        <Button variant="primary" onClick={() => onViewComparison(healingResult)}>
+          View Comparison
+          <ArrowRight className="h-4 w-4" />
+        </Button>
+      </>
+    );
+  } else if (stage === 'error') {
+    footer = (
+      <>
+        <Button variant="secondary" onClick={onClose}>Close</Button>
+        <Button variant="primary" onClick={() => setStage('idle')}>
+          <RotateCcw className="h-4 w-4" />
+          Try Again
+        </Button>
+      </>
+    );
+  } else if (stage === 'idle') {
+    footer = (
+      <>
+        <Button variant="secondary" onClick={onClose}>Close</Button>
+        <Button variant="primary" onClick={startHealing}>
+          <Wand2 className="h-4 w-4" />
+          Start Healing Process
+        </Button>
+      </>
+    );
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-white rounded-lg shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden">
-        {/* Header */}
-        <div className="bg-gradient-to-r from-green-600 to-emerald-600 text-white px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-3xl">🩹</span>
-            <div>
-              <h2 className="text-2xl font-bold">Architecture Healing</h2>
-              <p className="text-green-100 text-sm">Comprehensive Security Analysis & Remediation</p>
-            </div>
+    <Modal
+      onClose={onClose}
+      icon={ShieldPlus}
+      tone="success"
+      size="lg"
+      title="Architecture Healing"
+      description="Find weaknesses, then propose a hardened design and measure how much it reduces risk."
+      footer={footer}
+    >
+      {stage === 'idle' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {STEPS.map(({ icon: Icon, title, text }, index) => (
+              <div key={title} className="flex gap-3 rounded-xl border border-line bg-surface-2 p-4">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-zinc-300 ring-1 ring-white/10">
+                  <Icon className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-zinc-100">
+                    <span className="mr-1.5 font-mono text-xs tabular-nums text-zinc-500">{index + 1}</span>
+                    {title}
+                  </div>
+                  <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">{text}</p>
+                </div>
+              </div>
+            ))}
           </div>
-          <button
-            onClick={onClose}
-            className="text-white hover:text-green-100 text-2xl font-bold"
-          >
-            ×
-          </button>
+          <p className="text-[13px] text-zinc-500">
+            Your current architecture is not changed. You review the proposal side by side before accepting it.
+          </p>
         </div>
+      )}
 
-        {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[calc(90vh-180px)]">
-          {stage === 'idle' && (
-            <div className="text-center py-8">
-              <div className="text-6xl mb-4">🩹</div>
-              <h3 className="text-xl font-semibold mb-3">Ready to Heal Your Architecture</h3>
-              <p className="text-gray-600 mb-6 max-w-2xl mx-auto">
-                The healing agent will:
-              </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8 text-left max-w-3xl mx-auto">
-                <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                  <div className="text-2xl mb-2">🔍</div>
-                  <h4 className="font-semibold text-blue-900">Scan for Vulnerabilities</h4>
-                  <p className="text-sm text-blue-700">Run all 20 attack simulations to identify weaknesses</p>
-                </div>
-                <div className="bg-purple-50 p-4 rounded-lg border border-purple-200">
-                  <div className="text-2xl mb-2">🎯</div>
-                  <h4 className="font-semibold text-purple-900">Detailed Analysis</h4>
-                  <p className="text-sm text-purple-700">Analyze severity, impact, and exploit paths</p>
-                </div>
-                <div className="bg-green-50 p-4 rounded-lg border border-green-200">
-                  <div className="text-2xl mb-2">🛡️</div>
-                  <h4 className="font-semibold text-green-900">Generate Secure Design</h4>
-                  <p className="text-sm text-green-700">Create hardened architecture with security controls</p>
-                </div>
-                <div className="bg-orange-50 p-4 rounded-lg border border-orange-200">
-                  <div className="text-2xl mb-2">📋</div>
-                  <h4 className="font-semibold text-orange-900">Actionable Report</h4>
-                  <p className="text-sm text-orange-700">Get prioritized recommendations with cost estimates</p>
-                </div>
-              </div>
-              <button
-                onClick={startHealing}
-                className="bg-green-600 hover:bg-green-700 text-white px-8 py-3 rounded-lg font-semibold text-lg shadow-lg transition-all"
-              >
-                🩹 Start Healing Process
-              </button>
+      {busy && (
+        <div className="flex flex-col items-center py-10 text-center" aria-live="polite">
+          <Loader2 className="h-6 w-6 animate-spin text-emerald-300" />
+          <h3 className="mt-4 text-sm font-semibold text-zinc-100">{statusMessage}</h3>
+          <p className="mt-1 text-[13px] text-zinc-500">Running the rule-based analysis…</p>
+          <div className="mt-6 w-full max-w-md">
+            <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+              <div className="h-full rounded-full bg-emerald-400 transition-[width] duration-500" style={{ width: `${progress}%` }} />
             </div>
-          )}
-
-          {(stage === 'analyzing' || stage === 'generating') && (
-            <div className="py-8">
-              <div className="text-center mb-6">
-                <div className="text-5xl mb-4 animate-pulse">
-                  {stage === 'analyzing' ? '🔍' : '🛡️'}
-                </div>
-                <h3 className="text-xl font-semibold mb-2">{statusMessage}</h3>
-                <p className="text-gray-600">This may take 30-60 seconds...</p>
-              </div>
-
-              <div className="max-w-2xl mx-auto">
-                <div className="bg-gray-200 rounded-full h-4 mb-2 overflow-hidden">
-                  <div
-                    className="bg-gradient-to-r from-green-600 to-emerald-600 h-full transition-all duration-500"
-                    style={{ width: `${progress}%` }}
-                  />
-                </div>
-                <div className="text-center text-sm text-gray-600">{progress}%</div>
-
-                <div className="mt-6 space-y-2">
-                  <div className={`flex items-center gap-2 ${progress >= 10 ? 'text-green-600' : 'text-gray-400'}`}>
-                    <span>{progress >= 10 ? '✅' : '⏳'}</span>
-                    <span>Architecture scan initiated</span>
-                  </div>
-                  <div className={`flex items-center gap-2 ${progress >= 30 ? 'text-green-600' : 'text-gray-400'}`}>
-                    <span>{progress >= 30 ? '✅' : '⏳'}</span>
-                    <span>Running attack simulations (20 attacks)</span>
-                  </div>
-                  <div className={`flex items-center gap-2 ${progress >= 60 ? 'text-green-600' : 'text-gray-400'}`}>
-                    <span>{progress >= 60 ? '✅' : '⏳'}</span>
-                    <span>Generating secure architecture design</span>
-                  </div>
-                  <div className={`flex items-center gap-2 ${progress >= 90 ? 'text-green-600' : 'text-gray-400'}`}>
-                    <span>{progress >= 90 ? '✅' : '⏳'}</span>
-                    <span>Compiling vulnerability report</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {stage === 'complete' && healingResult && (
-            <div className="space-y-6">
-              {/* Summary Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="bg-gradient-to-br from-red-50 to-red-100 p-4 rounded-lg border border-red-200">
-                  <div className="text-sm text-red-600 font-medium mb-1">Risk Score</div>
-                  <div className={`text-3xl font-bold ${getRiskScoreColor(healingResult.vulnerability_analysis.overall_risk_score)}`}>
-                    {healingResult.vulnerability_analysis.overall_risk_score}/100
-                  </div>
-                  <div className="text-xs text-red-700 mt-1">
-                    {healingResult.vulnerability_analysis.security_posture}
-                  </div>
-                </div>
-
-                <div className="bg-gradient-to-br from-orange-50 to-orange-100 p-4 rounded-lg border border-orange-200">
-                  <div className="text-sm text-orange-600 font-medium mb-1">Vulnerabilities Found</div>
-                  <div className="text-3xl font-bold text-orange-600">
-                    {healingResult.vulnerability_analysis.total_vulnerabilities}
-                  </div>
-                  <div className="text-xs text-orange-700 mt-1 space-x-2">
-                    <span>🔴 {healingResult.vulnerability_analysis.severity_breakdown.critical}</span>
-                    <span>🟠 {healingResult.vulnerability_analysis.severity_breakdown.high}</span>
-                    <span>🟡 {healingResult.vulnerability_analysis.severity_breakdown.medium}</span>
-                  </div>
-                </div>
-
-                <div className="bg-gradient-to-br from-green-50 to-green-100 p-4 rounded-lg border border-green-200">
-                  <div className="text-sm text-green-600 font-medium mb-1">Risk Reduction</div>
-                  <div className="text-3xl font-bold text-green-600">
-                    {healingResult.recommendations.risk_reduction}
-                  </div>
-                  <div className="text-xs text-green-700 mt-1">
-                    After remediation
-                  </div>
-                </div>
-              </div>
-
-              {/* Vulnerable Attacks */}
-              <div>
-                <h4 className="font-semibold text-lg mb-3">🎯 Vulnerable Attack Vectors</h4>
-                <div className="space-y-2 max-h-64 overflow-y-auto">
-                  {healingResult.vulnerability_analysis.vulnerable_attacks
-                    .filter(attack => attack.vulnerable)
-                    .slice(0, 10)
-                    .map((attack, idx) => (
-                      <div key={idx} className="bg-gray-50 p-3 rounded border border-gray-200">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="font-medium">{attack.attack_name}</div>
-                          <span className={`text-xs px-2 py-1 rounded ${getSeverityColor(attack.severity)}`}>
-                            {attack.severity}
-                          </span>
-                        </div>
-                        <div className="text-sm text-gray-700 mb-1">
-                          <strong>Impact:</strong> {attack.impact}
-                        </div>
-                        <div className="text-xs text-gray-600">
-                          <strong>Affected:</strong> {attack.affected_components.join(', ')}
-                        </div>
-                      </div>
-                    ))}
-                </div>
-              </div>
-
-              {/* Immediate Actions */}
-              <div>
-                <h4 className="font-semibold text-lg mb-3">⚡ Immediate Actions Required</h4>
-                <div className="space-y-2">
-                  {healingResult.recommendations.immediate_actions.slice(0, 5).map((action, idx) => (
-                    <div key={idx} className="bg-red-50 p-3 rounded border border-red-200">
-                      <div className="flex items-start gap-3">
-                        <span className="text-xl">🔥</span>
-                        <div className="flex-1">
-                          <div className="font-medium text-red-900">{action.action}</div>
-                          <div className="text-sm text-red-700 mt-1">{action.impact}</div>
-                          <div className="flex gap-4 mt-2 text-xs text-red-600">
-                            <span>⏱️ {action.effort}</span>
-                            <span>💰 {action.cost}</span>
-                            <span>🎯 {action.priority}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Changes Summary */}
-              <div className="bg-blue-50 p-4 rounded-lg border border-blue-200">
-                <h4 className="font-semibold text-blue-900 mb-2">📊 Remediation Summary</h4>
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <div className="text-blue-700">Components Added</div>
-                    <div className="text-xl font-bold text-blue-900">
-                      +{healingResult.changes_summary.components_added}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-blue-700">Security Controls</div>
-                    <div className="text-sm text-blue-800 mt-1">
-                      {healingResult.changes_summary.security_controls_added.slice(0, 3).join(', ')}
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 pt-3 border-t border-blue-200 text-sm text-blue-700">
-                  <div>⏱️ Timeline: {healingResult.recommendations.implementation_timeline}</div>
-                  <div>💰 Estimated Cost: {healingResult.recommendations.estimated_total_cost}</div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {stage === 'error' && (
-            <div className="text-center py-8">
-              <div className="text-5xl mb-4">❌</div>
-              <h3 className="text-xl font-semibold text-red-600 mb-2">Healing Failed</h3>
-              <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4 max-w-2xl mx-auto">
-                <p className="text-sm text-red-800 font-mono text-left break-words">{error}</p>
-              </div>
-              <div className="text-sm text-gray-600 mb-4 max-w-xl mx-auto">
-                <p className="mb-2">Common issues:</p>
-                <ul className="text-left space-y-1">
-                  <li>• Backend server not running (run: <code className="bg-gray-100 px-1">python security_agent.py</code>)</li>
-                  <li>• Backend not accessible at <code className="bg-gray-100 px-1">http://localhost:5000</code></li>
-                  <li>• Check browser console (F12) for detailed error</li>
-                  <li>• Check backend terminal for Python errors</li>
-                </ul>
-              </div>
-              <button
-                onClick={() => setStage('idle')}
-                className="bg-gray-600 hover:bg-gray-700 text-white px-6 py-2 rounded-lg"
-              >
-                Try Again
-              </button>
-            </div>
-          )}
+            <div className="mt-2 text-xs tabular-nums text-zinc-500">{progress}%</div>
+          </div>
         </div>
+      )}
 
-        {/* Footer */}
-        <div className="bg-gray-50 px-6 py-4 border-t border-gray-200 flex justify-end gap-3">
-          {stage === 'complete' && (
-            <>
-              <button
-                onClick={downloadPdfReport}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-lg font-medium"
-              >
-                📄 Download Report
-              </button>
-              <button
-                onClick={onClose}
-                className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg font-medium"
-              >
-                View Comparison →
-              </button>
-            </>
-          )}
-          {stage !== 'complete' && stage !== 'analyzing' && stage !== 'generating' && (
-            <button
-              onClick={onClose}
-              className="bg-gray-600 hover:bg-gray-700 text-white px-6 py-2 rounded-lg"
-            >
-              Close
-            </button>
-          )}
+      {stage === 'complete' && healingResult && (
+        <HealingResultBody result={healingResult} nameById={nameById} />
+      )}
+
+      {stage === 'error' && (
+        <div className="space-y-4">
+          <div role="alert" className="rounded-lg border border-red-400/25 bg-red-500/[0.07] px-3.5 py-3 text-[13px] text-red-200">
+            <div className="flex items-center gap-2 font-semibold text-red-200">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <h3>Healing Failed</h3>
+            </div>
+            <p className="mt-1.5 break-words font-mono text-xs leading-relaxed text-red-200/90">{error}</p>
+          </div>
+          <p className="text-[13px] leading-relaxed text-zinc-400">
+            The analysis backend is expected at{' '}
+            <code className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-xs text-zinc-200">{API_BASE_URL}</code>.
+            Check that it is running, or set{' '}
+            <code className="rounded bg-white/[0.06] px-1 py-0.5 font-mono text-xs text-zinc-200">NEXT_PUBLIC_API_URL</code>.
+          </p>
         </div>
-      </div>
-    </div>
+      )}
+    </Modal>
   );
 };
 
+function SectionHeading({ icon: Icon, children, extra }: { icon: LucideIcon; children: React.ReactNode; extra?: React.ReactNode }) {
+  return (
+    <div className="mb-3 flex items-center gap-2">
+      <Icon className="h-4 w-4 text-zinc-500" />
+      <h4 className="text-sm font-semibold text-zinc-100">{children}</h4>
+      {extra}
+    </div>
+  );
+}
+
+function HealingResultBody({ result, nameById }: { result: HealingResult; nameById: Map<string, string> }) {
+  const story = riskStory(result);
+  const changes = healingChanges(result);
+  const analysis = result.vulnerability_analysis;
+  const breakdown = analysis?.severity_breakdown;
+  const totalFindings = finite(analysis?.total_vulnerabilities);
+  const attacks = (analysis?.vulnerable_attacks ?? []).filter((attack) => attack.vulnerable).slice(0, 8);
+  const actions = (result.recommendations?.immediate_actions ?? []).slice(0, 5);
+  const cost = result.recommendations?.estimated_total_cost;
+  const timeline = result.recommendations?.implementation_timeline;
+
+  return (
+    <div className="space-y-6">
+      <section>
+        <SectionHeading icon={TrendingDown}>Risk before and after</SectionHeading>
+        <RiskBeforeAfter story={story} />
+        {story.before !== null && story.after === null && (
+          <p className="mt-2 text-xs text-zinc-500">The backend did not report a re-scanned score for the proposal.</p>
+        )}
+      </section>
+
+      <section>
+        <SectionHeading
+          icon={ShieldPlus}
+          extra={changes.length > 0 ? <Badge tone="neutral">{changes.length}</Badge> : undefined}
+        >
+          Proposed changes
+        </SectionHeading>
+        <ChangeList changes={changes} />
+      </section>
+
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard
+          icon={AlertTriangle}
+          label="Findings"
+          value={totalFindings ?? '–'}
+          hint={
+            breakdown
+              ? [
+                  ['critical', breakdown.critical],
+                  ['high', breakdown.high],
+                  ['medium', breakdown.medium],
+                ]
+                  .filter(([, count]) => finite(count))
+                  .map(([label, count]) => `${count} ${label}`)
+                  .join(' · ') || undefined
+              : undefined
+          }
+        />
+        <StatCard icon={Coins} label="Estimated cost" value={cost || '–'} />
+        <StatCard icon={CalendarClock} label="Timeline" value={timeline || '–'} />
+      </section>
+
+      {attacks.length > 0 && (
+        <section>
+          <SectionHeading icon={Target} extra={<Badge tone="neutral">{attacks.length}</Badge>}>
+            Attack vectors found
+          </SectionHeading>
+          <ul className="space-y-2">
+            {attacks.map((attack, idx) => {
+              const affected = (attack.affected_components ?? []).map((id) => nameById.get(id) ?? id);
+              return (
+                <li key={`${attack.attack_id ?? "attack"}-${idx}`} className="rounded-xl border border-line bg-surface-2 px-4 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="text-[13px] font-medium text-zinc-100">{attack.attack_name}</div>
+                    <SeverityBadge severity={attack.severity} />
+                  </div>
+                  {attack.impact && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{attack.impact}</p>}
+                  {affected.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {affected.slice(0, 6).map((name, i) => (
+                        <Badge key={`${name}-${i}`} tone="neutral">{name}</Badge>
+                      ))}
+                      {affected.length > 6 && <Badge tone="neutral">+{affected.length - 6}</Badge>}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {actions.length > 0 && (
+        <section>
+          <SectionHeading icon={Zap}>Immediate actions</SectionHeading>
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface-2">
+            {actions.map((action, idx) => (
+              <li key={idx} className="px-4 py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="text-[13px] font-medium text-zinc-100">{action.action}</div>
+                  {action.priority && (
+                    <Badge tone={PRIORITY_TONE[String(action.priority).toUpperCase()] ?? 'info'} className="capitalize">
+                      {String(action.priority).toLowerCase()}
+                    </Badge>
+                  )}
+                </div>
+                {action.impact && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{action.impact}</p>}
+                {(action.effort || action.cost) && (
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500">
+                    {action.effort && (
+                      <span className="flex items-center gap-1"><CalendarClock className="h-3.5 w-3.5" />Effort: {action.effort}</span>
+                    )}
+                    {action.cost && (
+                      <span className="flex items-center gap-1"><Coins className="h-3.5 w-3.5" />Cost: {action.cost}</span>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
