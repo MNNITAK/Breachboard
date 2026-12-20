@@ -12,6 +12,10 @@ const nextConfig: NextConfig = {
   // Self-contained server bundle for the Docker image (.next/standalone).
   // Vercel builds its own output, so the option is left off there.
   output: process.env.VERCEL ? undefined : "standalone",
+  async rewrites() {
+    // RFC 9116 location, served by app/api/security-txt (lib/securityTxt.ts).
+    return [{ source: "/.well-known/security.txt", destination: "/api/security-txt" }];
+  },
   async headers() {
     return [
       {
