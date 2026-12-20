@@ -20,7 +20,8 @@ export function PolicyPage({ title, updated, children }: { title: string; update
         </div>
         <p className="mt-10 text-xs text-zinc-500">
           <Link className="underline" href="/privacy">Privacy</Link> · <Link className="underline" href="/terms">Terms</Link> ·{' '}
-          <Link className="underline" href="/">Back to the app</Link>
+          <Link className="underline" href="/">Home</Link> ·{' '}
+          <Link className="underline" href="/app">Open the app</Link>
         </p>
       </div>
     </main>

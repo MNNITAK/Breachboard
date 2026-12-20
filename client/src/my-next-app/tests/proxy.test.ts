@@ -46,7 +46,16 @@ describe('signed-out requests', () => {
   }
 
   it('pages still use protect() (browsers are sent to sign-in)', async () => {
-    await expect(call('/')).rejects.toThrow('protect-called');
+    await expect(call('/app')).rejects.toThrow('protect-called');
+  });
+
+  it('the landing page at / is public, but only exactly /', async () => {
+    const res = await call('/');
+    expect(res.status).toBe(200);
+    expect(protect).not.toHaveBeenCalled();
+    for (const path of ['/app', '/app/x', '/anything']) {
+      await expect(call(path)).rejects.toThrow('protect-called');
+    }
   });
 
   it('public paths are served without sign-in', async () => {

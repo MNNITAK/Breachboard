@@ -12,7 +12,9 @@ The Docker attack lab runs on a GCP VM behind `https://insightx.voidcraft.work`;
 ## How access is enforced
 
 1. **Sign-in (Clerk, Vercel Marketplace, Hobby plan).** `proxy.ts` requires a signed-in user on
-   every page and route except `/sign-in`, `/sign-up` and `/api/health`. Signed-out API calls get 404.
+   every page and route except the landing page (`/` exactly; the builder is at `/app`), `/sign-in`,
+   `/sign-up`, `/privacy`, `/terms`, `/api/health`, `/api/csp-report` and security.txt. Signed-out API calls
+   get 401 JSON. After sign-in or sign-up without a `redirect_url`, Clerk opens `/app` (`app/layout.tsx`).
    A Vercel deployment without Clerk keys refuses every request (`lib/authConfig.ts`).
 2. **The browser never calls the API directly.** `NEXT_PUBLIC_API_URL=/backend/api` points the UI at
    `app/backend/[...path]/route.ts`, which forwards to `BACKEND_URL` with a 60-second, single-use signed token (`X-Gateway-Token`, signed with `BACKEND_SHARED_SECRET`)

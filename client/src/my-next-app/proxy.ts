@@ -3,9 +3,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { clerkEnabled, mustRequireAuth } from './lib/authConfig';
 import { withCsp } from './lib/csp';
 
-// Reachable without signing in: the sign-in pages, the liveness probe, the CSP report sink,
-// and the public disclosure/policy pages.
+// Reachable without signing in: the landing page (exactly '/'; the builder lives at /app), the
+// sign-in pages, the liveness probe, the CSP report sink, and the public disclosure/policy pages.
 const isPublic = createRouteMatcher([
+  '/',
   '/sign-in(.*)',
   '/sign-up(.*)',
   '/api/health',

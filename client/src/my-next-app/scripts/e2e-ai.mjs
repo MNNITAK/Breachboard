@@ -4,14 +4,14 @@
  * Opt-in and NOT part of `test:e2e`: it makes about three real, billed model calls, so it needs the API
  * running with AZURE_OPENAI_* configured (backend/.env). Same harness as e2e-smoke.mjs.
  *
- *   node scripts/e2e-ai.mjs [http://localhost:3000/]
+ *   node scripts/e2e-ai.mjs [http://localhost:3000/app]
  */
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const APP = process.argv[2] || 'http://localhost:3000/';
+const APP = process.argv[2] || 'http://localhost:3000/app';
 const CHROME =
   process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 // Origin of the analysis backend (without the /api prefix), used only to probe whether it is running

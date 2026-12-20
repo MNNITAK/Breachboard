@@ -2,7 +2,7 @@
  * Browser test for zones, the component catalog and the protocol picker.
  * Needs the web app and the analysis backend running (same setup as e2e-smoke.mjs).
  *
- *   node scripts/e2e-zones.mjs [http://localhost:3000/]
+ *   node scripts/e2e-zones.mjs [http://localhost:3000/app]
  *
  * Writes a screenshot to $SCREENSHOT (if set).
  */
@@ -11,7 +11,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const APP = process.argv[2] || 'http://localhost:3000/';
+const APP = process.argv[2] || 'http://localhost:3000/app';
 const CHROME =
   process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PORT = 9338;

@@ -30,6 +30,9 @@ export default async function RootLayout({
             appearance={{ theme: dark, variables: { colorPrimary: "#6366f1" } }}
             signInUrl="/sign-in"
             signUpUrl="/sign-up"
+            // After signing in or up without a redirect_url (e.g. from the landing page), open the builder.
+            signInFallbackRedirectUrl="/app"
+            signUpFallbackRedirectUrl="/app"
           >
             {children}
           </ClerkProvider>
