@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { ClerkProvider } from "@clerk/nextjs";
 import { dark } from "@clerk/ui/themes";
 import "./globals.css";
@@ -9,11 +10,14 @@ export const metadata: Metadata = {
   description: "Drag-and-drop architecture builder for system design",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Per-request CSP nonce set by proxy.ts (lib/csp.ts); reading it makes every page dynamic,
+  // which a nonce-based CSP requires.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html lang="en" suppressHydrationWarning>
       <body
@@ -22,6 +26,7 @@ export default function RootLayout({
       >
         {clerkEnabled ? (
           <ClerkProvider
+            nonce={nonce}
             appearance={{ theme: dark, variables: { colorPrimary: "#6366f1" } }}
             signInUrl="/sign-in"
             signUpUrl="/sign-up"
