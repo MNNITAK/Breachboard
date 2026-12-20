@@ -1,11 +1,13 @@
 /**
  * Server-side forwarding from the web app to a private upstream (the analysis API or
  * the lab control API). The browser only ever talks to this app; the upstream URL and
- * its shared secret stay on the server.
+ * its secret stay on the server. Each request carries a short-lived signed token
+ * (lib/gatewayToken.ts), never the secret itself.
  */
 import { auth } from '@clerk/nextjs/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { clerkEnabled } from './authConfig';
+import { GATEWAY_TOKEN_HEADER, makeGatewayToken } from './gatewayToken';
 
 const FORWARD_REQUEST_HEADERS = ['content-type', 'accept', 'x-request-id'];
 const FORWARD_RESPONSE_HEADERS = ['content-type', 'content-disposition', 'retry-after', 'x-request-id', 'x-response-time-ms'];
@@ -15,8 +17,7 @@ export interface Upstream {
   baseUrl: string | undefined;
   /** First path segment that may be forwarded ('api', 'lab'); anything else is a 404. */
   allowedPrefix: string;
-  /** Header that carries the shared secret, and the secret itself. */
-  secretHeader: string;
+  /** Key used to sign the per-request gateway token (BACKEND_SHARED_SECRET / LAB_SHARED_SECRET). */
   secret: string | undefined;
   /** Human name used in error messages. */
   label: string;
@@ -29,6 +30,10 @@ export async function forward(request: NextRequest, path: string[], upstream: Up
   if (!base) {
     return NextResponse.json({ detail: `The ${upstream.label} is not configured` }, { status: 503 });
   }
+  if (!upstream.secret && process.env.VERCEL === '1') {
+    // Deployed without a signing key: refuse rather than send unsigned requests.
+    return NextResponse.json({ detail: `The ${upstream.label} is not configured` }, { status: 503 });
+  }
   if (path[0] !== upstream.allowedPrefix || path.some((part) => part === '..' || part === '.' || part === '')) {
     return NextResponse.json({ detail: 'Not found' }, { status: 404 });
   }
@@ -39,21 +44,30 @@ export async function forward(request: NextRequest, path: string[], upstream: Up
     if (!userId) return NextResponse.json({ detail: 'Sign in required' }, { status: 401 });
   }
 
-  const target = `${base}/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
+  const search = request.nextUrl.search;
+  const target = `${base}/${path.map(encodeURIComponent).join('/')}${search}`;
   const headers = new Headers();
   for (const name of FORWARD_REQUEST_HEADERS) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  if (upstream.secret) headers.set(upstream.secretHeader, upstream.secret);
+  const body = ['GET', 'HEAD', 'DELETE'].includes(request.method) ? undefined : await request.arrayBuffer();
   if (userId) headers.set('X-User-Id', userId);
+  if (upstream.secret) {
+    // The upstream checks this against its decoded path, so sign the decoded segments.
+    const signedPath = `/${path.join('/')}${search}`;
+    headers.set(
+      GATEWAY_TOKEN_HEADER,
+      makeGatewayToken(upstream.secret, request.method, signedPath, userId ?? '', new Uint8Array(body ?? new ArrayBuffer(0))),
+    );
+  }
 
   let response: Response;
   try {
     response = await fetch(target, {
       method: request.method,
       headers,
-      body: ['GET', 'HEAD', 'DELETE'].includes(request.method) ? undefined : await request.arrayBuffer(),
+      body,
       cache: 'no-store',
       redirect: 'manual',
     });

@@ -9,10 +9,10 @@
 # Labs 11-20 with the API restarted, then CHECK 2.
 # Exit 0 only if both checks pass. The API is always restarted at the end.
 set -u
-KEY=$(grep '^LAB_SHARED_SECRET=' /etc/insightx-lab/lab-api.env | cut -d= -f2-)
-B=http://127.0.0.1:8090
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PY=/opt/insightx-lab/venv/bin/python
 WAIT_SECONDS="${WAIT_SECONDS:-1500}"
-api() { curl -s -m 200 -H "X-Lab-Key: $KEY" -H "X-User-Id: lifecycle-test" -H 'Content-Type: application/json' "$@"; }
+api() { LAB_USER=lifecycle-test "$PY" "$HERE/labcall.py" "$@"; }  # signed token, like the web app
 ts() { date -u +%H:%M:%S; }
 VOLUMES_AT_START=$(docker volume ls -q | sort)
 trap 'systemctl start insightx-lab-api' EXIT
@@ -27,8 +27,8 @@ counts() {
 
 one_lab() {  # $1 = lab number, $2 = "kill" to kill the API after creating
   local env
-  env=$(api -X POST $B/lab/environments \
-    -d '{"architecture":{"nodes":[{"id":"w","type":"web_server","name":"Web"},{"id":"d","type":"mysql_database","name":"DB"}]}}' \
+  env=$(api POST /lab/environments \
+    '{"architecture":{"nodes":[{"id":"w","type":"web_server","name":"Web"},{"id":"d","type":"mysql_database","name":"DB"}]}}' \
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("environment",{}).get("environment_id",""))' 2>/dev/null)
   if [ -z "$env" ]; then echo "$(ts) lab $1: create FAILED"; return 1; fi
   if [ "${2:-}" = kill ]; then
@@ -37,8 +37,8 @@ one_lab() {  # $1 = lab number, $2 = "kill" to kill the API after creating
     echo "$(ts) lab $1: API state $(systemctl is-active insightx-lab-api); resources now: $(counts)"
     return 0
   fi
-  api -X POST $B/lab/environments/$env/attacks -d '{"attack_id":"port_scan"}' >/dev/null
-  api -X DELETE $B/lab/environments/$env >/dev/null
+  api POST /lab/environments/$env/attacks '{"attack_id":"port_scan"}' >/dev/null
+  api DELETE /lab/environments/$env >/dev/null
   echo "$(ts) lab $1 ($env): done; $(counts)"
 }
 

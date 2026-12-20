@@ -7,6 +7,7 @@ import types
 
 import pytest
 
+import gateway_token
 import lab_runtime
 
 
@@ -59,8 +60,17 @@ def lab(monkeypatch, firewall_file):
     return lab_api, fake, TestClient(lab_api.app)
 
 
-def headers(user="alice", key="s3cret"):
-    return {"X-Lab-Key": key, "X-User-Id": user}
+def headers(user="alice", key="s3cret", method="GET", path="/lab/status", body=b""):
+    """Headers the web app sends: user id and a token signed for this exact request."""
+    return {"X-User-Id": user, gateway_token.TOKEN_HEADER: gateway_token.make_token(key, method, path, user, body)}
+
+
+def call(client, method, path, body=None, user="alice", key="s3cret"):
+    raw = json.dumps(body).encode() if body is not None else b""
+    hdrs = headers(user, key, method, path, raw)
+    if body is not None:
+        hdrs["Content-Type"] = "application/json"
+    return client.request(method, path, content=raw or None, headers=hdrs)
 
 
 ARCH = {"architecture": {"nodes": [
@@ -84,14 +94,17 @@ def test_secret_and_user_required(lab):
     _, _, client = lab
     assert client.get("/health").status_code == 200
     assert client.get("/lab/status").status_code == 401
-    assert client.get("/lab/status", headers=headers(key="nope")).status_code == 401
-    assert client.get("/lab/status", headers={"X-Lab-Key": "s3cret"}).status_code == 400
-    assert client.get("/lab/status", headers=headers()).status_code == 200
+    assert call(client, "GET", "/lab/status", key="nope").status_code == 401
+    # The old static secret header is no longer accepted.
+    assert client.get("/lab/status", headers={"X-Lab-Key": "s3cret", "X-User-Id": "alice"}).status_code == 401
+    assert client.get("/lab/status", headers={gateway_token.TOKEN_HEADER: gateway_token.make_token(
+        "s3cret", "GET", "/lab/status", "", b"")}).status_code == 400
+    assert call(client, "GET", "/lab/status").status_code == 200
 
 
 def test_one_environment_owned_by_one_user(lab):
     lab_api, fake, client = lab
-    created = client.post("/lab/environments", json=ARCH, headers=headers())
+    created = call(client, "POST", "/lab/environments", ARCH)
     assert created.status_code == 200, created.text
     env = created.json()["environment"]
     assert [c["lab_type"] for c in env["components"]] == ["web_server", "database_server"]
@@ -99,34 +112,25 @@ def test_one_environment_owned_by_one_user(lab):
     assert "one web_server" in reasons["Gateway"] and "no lab container" in reasons["Queue"]
 
     # Another user can neither create a second one nor touch this one.
-    assert client.post("/lab/environments", json=ARCH, headers=headers("bob")).status_code == 409
+    assert call(client, "POST", "/lab/environments", ARCH, user="bob").status_code == 409
     env_id = env["environment_id"]
-    assert client.get(f"/lab/environments/{env_id}", headers=headers("bob")).status_code == 404
-    assert client.delete(f"/lab/environments/{env_id}", headers=headers("bob")).status_code == 404
+    assert call(client, "GET", f"/lab/environments/{env_id}", user="bob").status_code == 404
+    assert call(client, "DELETE", f"/lab/environments/{env_id}", user="bob").status_code == 404
 
-    attack = client.post(f"/lab/environments/{env_id}/attacks", json={"attack_id": "port_scan"}, headers=headers())
+    attack = call(client, "POST", f"/lab/environments/{env_id}/attacks", {"attack_id": "port_scan"})
     assert attack.status_code == 200 and attack.json()["result"]["simulated"] is False
-    bad = client.post(f"/lab/environments/{env_id}/attacks", json={"attack_id": "rm -rf"}, headers=headers())
+    bad = call(client, "POST", f"/lab/environments/{env_id}/attacks", {"attack_id": "rm -rf"})
     assert bad.status_code == 422
 
-    assert client.delete(f"/lab/environments/{env_id}", headers=headers()).status_code == 200
+    assert call(client, "DELETE", f"/lab/environments/{env_id}").status_code == 200
     assert fake.cleaned == [env_id]
-    assert client.get("/lab/status", headers=headers()).json()["busy"] is False
+    assert call(client, "GET", "/lab/status").json()["busy"] is False
 
 
 def test_diagram_with_nothing_runnable(lab):
     _, _, client = lab
     body = {"architecture": {"nodes": [{"id": "q", "type": "message_queue"}]}}
-    assert client.post("/lab/environments", json=body, headers=headers()).status_code == 422
-
-
-def test_attack_rate_limit(lab, monkeypatch):
-    lab_api, _, client = lab
-    monkeypatch.setattr(lab_api, "ATTACKS_PER_MINUTE", 1)
-    env_id = client.post("/lab/environments", json=ARCH, headers=headers()).json()["environment"]["environment_id"]
-    url = f"/lab/environments/{env_id}/attacks"
-    assert client.post(url, json={"attack_id": "port_scan"}, headers=headers()).status_code == 200
-    assert client.post(url, json={"attack_id": "port_scan"}, headers=headers()).status_code == 429
+    assert call(client, "POST", "/lab/environments", body).status_code == 422
 
 
 def test_fails_closed_without_secret(monkeypatch):
@@ -136,13 +140,13 @@ def test_fails_closed_without_secret(monkeypatch):
     import lab_api
     from fastapi.testclient import TestClient
 
-    assert TestClient(lab_api.app).get("/lab/status", headers=headers()).status_code == 503
+    assert call(TestClient(lab_api.app), "GET", "/lab/status").status_code == 503
 
 
 def test_refuses_to_start_a_lab_without_confirmed_firewall_rules(lab, firewall_file):
     _, fake, client = lab
     firewall_file.unlink()
-    response = client.post("/lab/environments", json=ARCH, headers=headers())
+    response = call(client, "POST", "/lab/environments", ARCH)
     assert response.status_code == 503
     assert "firewall" in response.json()["detail"].lower()
     assert fake.created == []
@@ -152,12 +156,51 @@ def test_refuses_to_start_a_lab_when_a_rule_is_missing(lab, firewall_file):
     _, fake, client = lab
     firewall_file.write_text(json.dumps({"ok": False, "pool": str(lab_runtime.LAB_SUBNET_POOL),
                                          "missing": ["INPUT -s 10.213.0.0/20"], "checked_at": time.time()}))
-    assert client.post("/lab/environments", json=ARCH, headers=headers()).status_code == 503
+    assert call(client, "POST", "/lab/environments", ARCH).status_code == 503
     assert fake.created == []
 
 
 def test_status_reports_firewall_state(lab, firewall_file):
     _, _, client = lab
-    assert client.get("/lab/status", headers=headers()).json()["containment"] == {"ok": True, "reason": "ok"}
+    assert call(client, "GET", "/lab/status").json()["containment"] == {"ok": True, "reason": "ok"}
     firewall_file.unlink()
-    assert client.get("/lab/status", headers=headers()).json()["containment"]["ok"] is False
+    assert call(client, "GET", "/lab/status").json()["containment"]["ok"] is False
+
+
+def test_expired_and_replayed_tokens_are_refused(lab):
+    _, _, client = lab
+    import time as _time
+
+    old = {"X-User-Id": "alice", gateway_token.TOKEN_HEADER: gateway_token.make_token(
+        "s3cret", "GET", "/lab/status", "alice", b"", now=_time.time() - 120)}
+    assert client.get("/lab/status", headers=old).status_code == 401
+    once = headers()
+    assert client.get("/lab/status", headers=once).status_code == 200
+    assert client.get("/lab/status", headers=once).status_code == 401
+
+
+def test_token_bound_to_user(lab):
+    _, _, client = lab
+    hdrs = headers("alice")
+    hdrs["X-User-Id"] = "bob"
+    assert client.get("/lab/status", headers=hdrs).status_code == 401
+
+
+def test_requests_per_user_are_limited_with_retry_after(lab, monkeypatch):
+    lab_api, _, client = lab
+    monkeypatch.setattr(lab_api, "REQUESTS_PER_MINUTE", 5)
+    codes = [call(client, "GET", "/lab/status").status_code for _ in range(8)]
+    assert codes == [200] * 5 + [429] * 3
+    limited = call(client, "GET", "/lab/status")
+    assert 1 <= int(limited.headers["Retry-After"]) <= 60
+    assert call(client, "GET", "/lab/status", user="bob").status_code == 200
+
+
+def test_attack_limit_sends_retry_after(lab, monkeypatch):
+    lab_api, _, client = lab
+    monkeypatch.setattr(lab_api, "ATTACKS_PER_MINUTE", 1)
+    env_id = call(client, "POST", "/lab/environments", ARCH).json()["environment"]["environment_id"]
+    url = f"/lab/environments/{env_id}/attacks"
+    assert call(client, "POST", url, {"attack_id": "port_scan"}).status_code == 200
+    limited = call(client, "POST", url, {"attack_id": "port_scan"})
+    assert limited.status_code == 429 and int(limited.headers["Retry-After"]) >= 1

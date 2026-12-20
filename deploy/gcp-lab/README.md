@@ -110,8 +110,9 @@ gcloud compute ssh insightx-lab --zone us-central1-a --tunnel-through-iap \
 ```
 
 Safety:
-- Only `/health` is open. Every other endpoint needs `X-Lab-Key`; without a configured secret the API
-  refuses everything. The web app adds the key server-side for signed-in users only.
+- Only `/health` is open. Every other endpoint needs a 60-second, single-use token signed with
+  `LAB_SHARED_SECRET` (`X-Gateway-Token`, `docker-orchestrator/gateway_token.py`); without a configured secret the API
+  refuses everything. The web app signs requests server-side, for signed-in users only.
 - Lab containers publish **no** host ports (`LAB_PUBLISH_PORTS=false`); they are reachable only on
   their own Docker network. Only Caddy listens publicly.
 - One environment at a time (1 GB VM), owned by one user, removed after 15 minutes

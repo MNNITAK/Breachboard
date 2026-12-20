@@ -89,9 +89,9 @@ class Settings:
     # Per-client limit on AI calls per minute (on top of the general limit).
     ai_rate_limit_per_minute: int = field(default_factory=lambda: _int("AI_RATE_LIMIT_PER_MINUTE", 10))
 
-    # When set, every endpoint except /, /health and /ready requires this value in the
-    # X-Backend-Key header. The hosted web app sets it on the requests it forwards for
-    # signed-in users, so the API cannot be called directly. Leave unset locally.
+    # When set, every endpoint except /, /health and /ready requires a short-lived token signed
+    # with this key (X-Gateway-Token, see gateway_token.py). The hosted web app signs the requests
+    # it forwards for signed-in users, so the API cannot be called directly. Leave unset locally.
     backend_shared_secret: str = field(
         default_factory=lambda: os.environ.get("BACKEND_SHARED_SECRET", "").strip(), repr=False
     )

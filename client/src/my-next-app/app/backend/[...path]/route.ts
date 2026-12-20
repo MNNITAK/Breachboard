@@ -1,6 +1,6 @@
 /**
  * Forwards /backend/api/* to the analysis API (BACKEND_URL) for signed-in users.
- * proxy.ts has already required sign-in; forward() adds BACKEND_SHARED_SECRET and the user id.
+ * proxy.ts has already required sign-in; forward() adds the user id and a signed token (lib/gatewayToken.ts).
  */
 import { NextRequest } from 'next/server';
 import { forward, type PathContext, type Upstream } from '../../../lib/forward';
@@ -12,7 +12,6 @@ export const maxDuration = 120;
 const upstream = (): Upstream => ({
   baseUrl: process.env.BACKEND_URL,
   allowedPrefix: 'api',
-  secretHeader: 'X-Backend-Key',
   secret: process.env.BACKEND_SHARED_SECRET,
   label: 'analysis backend',
 });
