@@ -210,7 +210,7 @@ ArchitectureStorageSchema.statics.generateArchitectureId = function(companyName)
 };
 
 // Pre-save middleware
-ArchitectureStorageSchema.pre('save', function(next) {
+ArchitectureStorageSchema.pre('save', function() {  // mongoose 9: no next() callback; synchronous hook
   this.updated_at = new Date();
   
   // Update current_metadata from current version
@@ -223,8 +223,6 @@ ArchitectureStorageSchema.pre('save', function(next) {
       description: currentVersion.metadata.description
     };
   }
-  
-  next();
 });
 
 // Reuse the compiled model across dev hot reloads instead of redefining it

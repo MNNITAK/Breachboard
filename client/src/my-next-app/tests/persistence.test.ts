@@ -259,3 +259,32 @@ describe('API routes without a configured database', () => {
     expect(response.status).toBe(503);
   });
 });
+
+describe('mongoose 9 save hook (no database)', () => {
+  it('runs the ArchitectureStorage pre-save hook before the write is attempted', async () => {
+    const mongoose = (await import('mongoose')).default;
+    mongoose.set('bufferCommands', false);
+    const doc = new ArchitectureStorage({
+      user_id: 'u1',
+      architecture_id: 'arch_2',
+      current_metadata: { company_name: 'Old', architecture_type: 'custom', security_level: 'low' },
+      versions: [
+        {
+          version_name: 'v1.0',
+          version_number: 1,
+          is_current: true,
+          metadata: { company_name: 'New', architecture_type: 'custom', created_at: new Date(), security_level: 'high' },
+          nodes: [],
+          connections: [],
+          network_zones: [],
+        },
+      ],
+    });
+    const error = await doc.save().then(() => null, (e: Error) => e);
+    // The write fails (no connection), but only after the hook ran: no "next is not a function".
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).not.toMatch(/next is not a function/);
+    expect(doc.current_metadata.company_name).toBe('New');
+    mongoose.set('bufferCommands', true);
+  });
+});
