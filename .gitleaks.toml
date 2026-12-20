@@ -1,0 +1,23 @@
+# gitleaks configuration: the default rule set plus documented false positives.
+# Every allowlist entry must say why it is not a secret. Never allowlist a real credential,
+# even a rotated one: rotated secrets are removed from history instead (docs/user-actions.md, 0.3).
+
+title = "Breachboard gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Detection patterns in the repository secret checker, not secrets"
+paths = ['''^repo_check/main\.py$''']
+
+[[allowlists]]
+description = "Deliberately fake demo key in the intentionally vulnerable lab web page"
+regexes = ['''sk_test_12345abcdefghijklmnop''']
+
+[[allowlists]]
+description = "Placeholder values in example env files and docs"
+# AND: only placeholder-looking values, and only in these files. Without it the paths alone would match.
+condition = "AND"
+regexes = ['''(?i)replace[-_ ]?me''', '''<[A-Z_]+>''', '''(?i)changeme''', '''(?i)your[-_]?(api[-_]?)?key''']
+paths = ['''\.env\.example$''', '''^docs/''']

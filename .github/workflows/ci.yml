@@ -65,6 +65,32 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
+  gitleaks-changes:
+    # Scans only the commits in this push or pull request, so it fails on any NEW secret.
+    # The full history is scanned by secrets-history.yml (expected to fail until history is cleaned).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          V=8.30.1
+          SHA=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          curl -sSfL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
+          echo "${SHA}  gl.tgz" | sha256sum -c -
+          tar -xzf gl.tgz gitleaks && sudo mv gitleaks /usr/local/bin/ && rm gl.tgz
+      - name: Scan new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE=$(git merge-base origin/main "$HEAD")
+          fi
+          echo "Scanning $BASE..$HEAD"
+          gitleaks git . --config .gitleaks.toml --redact --verbose --log-opts="$BASE..$HEAD"
+
   secrets-scan:
     runs-on: ubuntu-latest
     steps:
