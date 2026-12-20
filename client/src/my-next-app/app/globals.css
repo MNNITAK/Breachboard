@@ -24,6 +24,15 @@
   --color-accent-hover: #7c7ff5;
   --color-accent-soft: rgb(99 102 241 / 0.14);
 
+  /* Public pages (landing, sign-in, policies): light theme */
+  --color-paper: #fafaf9;     /* page background */
+  --color-ink: #171717;       /* headings and body text */
+  --color-ink-2: #525252;     /* secondary text */
+  --color-ink-3: #6b6b6b;     /* tertiary text; >= 4.5:1 on paper and white */
+  --color-hair: #e5e5e5;      /* hairline borders */
+  --color-violet: #6d28d9;
+  --color-violet-soft: #ede9fe;
+
   --animate-modal-in: modal-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-fade-in: fade-in 160ms ease-out;
   --animate-toast-in: toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -131,12 +140,24 @@ body {
 .react-flow__node-zone.dragging .zone-header { cursor: grabbing; }
 .zone-resize-handle { width: 9px !important; height: 9px !important; border-radius: 3px; border: 1.5px solid var(--color-canvas) !important; }
 
-/* ---------- Landing page ---------- */
-/* Dashed connections in the hero illustration drift slowly, like traffic. */
-@keyframes landing-flow {
-  to { stroke-dashoffset: -20; }
+/* ---------- Public pages (light theme) ---------- */
+.site-light {
+  color-scheme: light;
+  background: var(--color-paper);
+  color: var(--color-ink);
 }
-.landing-flow { animation: landing-flow 1.6s linear infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .landing-flow { animation: none; }
+.site-light :focus-visible {
+  outline: 2px solid var(--color-violet);
+  outline-offset: 2px;
+}
+.site-light ::selection {
+  background: var(--color-violet-soft);
+}
+/* Faint grid-paper background for alternating sections */
+.grid-paper {
+  background-color: var(--color-paper);
+  background-image:
+    linear-gradient(to right, #efefec 1px, transparent 1px),
+    linear-gradient(to bottom, #efefec 1px, transparent 1px);
+  background-size: 24px 24px;
 }
