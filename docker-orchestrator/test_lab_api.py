@@ -1,9 +1,13 @@
 """Tests for lab_api.py with a stand-in orchestrator: no Docker needed."""
 
+import json
 import sys
+import time
 import types
 
 import pytest
+
+import lab_runtime
 
 
 class FakeOrchestrator:
@@ -33,7 +37,17 @@ class FakeOrchestrator:
 
 
 @pytest.fixture()
-def lab(monkeypatch):
+def firewall_file(tmp_path, monkeypatch):
+    """A fresh, complete firewall status file, as written by breachboard-lab-firewall check."""
+    path = tmp_path / "firewall.json"
+    path.write_text(json.dumps({"ok": True, "pool": str(lab_runtime.LAB_SUBNET_POOL), "missing": [],
+                                "checked_at": time.time()}))
+    monkeypatch.setattr(lab_runtime, "FIREWALL_STATUS_FILE", str(path))
+    return path
+
+
+@pytest.fixture()
+def lab(monkeypatch, firewall_file):
     fake = FakeOrchestrator()
     monkeypatch.setitem(sys.modules, "orchestrator", types.SimpleNamespace(orchestrator=fake))
     monkeypatch.setenv("LAB_SHARED_SECRET", "s3cret")
@@ -123,3 +137,27 @@ def test_fails_closed_without_secret(monkeypatch):
     from fastapi.testclient import TestClient
 
     assert TestClient(lab_api.app).get("/lab/status", headers=headers()).status_code == 503
+
+
+def test_refuses_to_start_a_lab_without_confirmed_firewall_rules(lab, firewall_file):
+    _, fake, client = lab
+    firewall_file.unlink()
+    response = client.post("/lab/environments", json=ARCH, headers=headers())
+    assert response.status_code == 503
+    assert "firewall" in response.json()["detail"].lower()
+    assert fake.created == []
+
+
+def test_refuses_to_start_a_lab_when_a_rule_is_missing(lab, firewall_file):
+    _, fake, client = lab
+    firewall_file.write_text(json.dumps({"ok": False, "pool": str(lab_runtime.LAB_SUBNET_POOL),
+                                         "missing": ["INPUT -s 10.213.0.0/20"], "checked_at": time.time()}))
+    assert client.post("/lab/environments", json=ARCH, headers=headers()).status_code == 503
+    assert fake.created == []
+
+
+def test_status_reports_firewall_state(lab, firewall_file):
+    _, _, client = lab
+    assert client.get("/lab/status", headers=headers()).json()["containment"] == {"ok": True, "reason": "ok"}
+    firewall_file.unlink()
+    assert client.get("/lab/status", headers=headers()).json()["containment"]["ok"] is False

@@ -14,6 +14,10 @@ Safety model
   set by the web app from the signed-in session), removed after LAB_ENV_TTL_SECONDS.
 - Attacks are real (orchestrator.execute_attack runs the insightx/attacker container on
   the environment's internal network only; read-only, targets limited to that lab).
+- Containment: no lab starts unless the host firewall checker (deploy/gcp-lab/lab-firewall.sh)
+  has confirmed every rule within the last few minutes (lab_runtime.firewall_status).
+- Cleanup: every lab resource carries breachboard.lab_id; lab_reaper.py (systemd timer)
+  removes anything older than 20 minutes even if this process has crashed.
 
 Run: uvicorn lab_api:app --host 127.0.0.1 --port 8090
 """
@@ -33,6 +37,7 @@ os.environ.setdefault("LAB_PUBLISH_PORTS", "false")
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
+import lab_runtime  # noqa: E402
 from orchestrator import orchestrator  # noqa: E402
 
 logger = logging.getLogger("insightx.lab_api")
@@ -130,14 +135,15 @@ async def _destroy(env_id: str) -> None:
 
 
 def _remove_leftovers() -> None:
-    """Remove lab containers and networks left by a previous run of this service."""
+    """Remove lab containers (with their volumes) and networks left by a previous run of this service."""
     client = orchestrator.client
-    for container in client.containers.list(all=True, filters={"label": "insightx.environment"}):
-        try:
-            container.remove(force=True)
-        except Exception as exc:  # pragma: no cover - best effort
-            logger.warning("could not remove %s: %s", container.name, exc)
-    for network in client.networks.list(filters={"label": "insightx.type=security_testing"}):
+    for label in (lab_runtime.LABEL_LAB_ID, "insightx.environment"):
+        for container in client.containers.list(all=True, filters={"label": label}):
+            try:
+                container.remove(force=True, v=True)
+            except Exception as exc:  # pragma: no cover - best effort; the reaper retries
+                logger.warning("could not remove %s: %s", container.name, exc)
+    for network in client.networks.list(filters={"label": lab_runtime.LABEL_LAB_ID}):
         try:
             network.remove()
         except Exception as exc:  # pragma: no cover - best effort
@@ -211,6 +217,7 @@ async def status(request: Request) -> Dict[str, Any]:
         "ttl_seconds": ENV_TTL_SECONDS,
         "supported_types": list(SUPPORTED),
         "attacks_simulated": False,
+        "containment": dict(zip(("ok", "reason"), lab_runtime.firewall_status())),
     }
 
 
@@ -227,6 +234,10 @@ async def create_environment(request: Request):
     plan = plan_components(nodes)
     if not plan["components"]:
         return _error(422, "Nothing in this diagram maps to a lab container", skipped=plan["skipped"])
+    contained, reason = lab_runtime.firewall_status()
+    if not contained:
+        logger.error("refusing to start a lab: %s", reason)
+        return _error(503, "The lab is unavailable: its host firewall is not confirmed (%s)." % reason)
 
     async with _lock:
         if _env is not None:
