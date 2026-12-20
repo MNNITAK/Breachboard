@@ -1,0 +1,22 @@
+# Labels for bad-01-public-database. Frozen; see benchmarks/README.md before changing.
+design: bad-01-public-database
+status: provisional – needs external review
+category: bad
+title: Database open to the Internet
+summary: A customer database listens on a public endpoint with password (MD5) login; the web app also uses it.
+issues:
+- id: db-exposed
+  class: exposed-datastore
+  severity: critical
+  components:
+  - db
+  reason: The database accepts connections from the Internet (network_exposure 'Public endpoint (open)' and a direct
+    Internet connection). Exposed databases are routinely scanned and brute-forced.
+  sources:
+  - CWE-284
+  - CIS Critical Security Controls v8 4.4, 12.2
+acceptable_extra:
+- class: weak-authentication
+  components:
+  - db
+  reason: MD5 password authentication is legacy; reporting it is reasonable.

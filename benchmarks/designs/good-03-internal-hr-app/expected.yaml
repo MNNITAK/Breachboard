@@ -1,0 +1,9 @@
+# Labels for good-03-internal-hr-app. Frozen; see benchmarks/README.md before changing.
+design: good-03-internal-hr-app
+status: provisional – needs external review
+category: good
+title: Internal HR app behind zero-trust access
+summary: Employees reach an internal HR app only through an identity-aware proxy with MFA and device checks; app
+  and database are private.
+issues: []
+acceptable_extra: []

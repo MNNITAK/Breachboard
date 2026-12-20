@@ -1,0 +1,33 @@
+# Labels for modern-05-hybrid-ad. Frozen; see benchmarks/README.md before changing.
+design: modern-05-hybrid-ad
+status: provisional – needs external review
+category: modern
+title: Hybrid on-prem AD and cloud
+summary: On-prem Active Directory is linked to a cloud VPC by site-to-site IPsec VPN; the domain still allows NTLMv1
+  and RC4 Kerberos.
+issues:
+- id: legacy-auth
+  class: weak-authentication
+  severity: high
+  components:
+  - ad
+  reason: NTLMv1 and RC4 Kerberos allow credential cracking and relay; LDAP signing is off.
+  sources:
+  - CWE-327
+  - ATT&CK T1557.001, T1558.003
+  - CIS Critical Security Controls v8 4.8
+- id: too-many-admins
+  class: excessive-privilege
+  severity: medium
+  components:
+  - ad
+  reason: 14 domain admins and no tiered admin model.
+  sources:
+  - CWE-269
+  - CIS Critical Security Controls v8 5.4
+acceptable_extra:
+- class: plaintext-transport
+  components:
+  - vpn
+  - cloudapp
+  reason: LDAP without signing over the link.

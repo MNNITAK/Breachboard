@@ -12,10 +12,12 @@ The Docker attack lab runs on a GCP VM behind `https://insightx.voidcraft.work`;
 ## How access is enforced
 
 1. **Sign-in (Clerk, Vercel Marketplace, Hobby plan).** `proxy.ts` requires a signed-in user on
-   every page and route except `/sign-in`, `/sign-up` and `/api/health`. Signed-out API calls get 404.
+   every page and route except the landing page (`/` exactly; the builder is at `/app`), `/sign-in`,
+   `/sign-up`, `/privacy`, `/terms`, `/api/health`, `/api/csp-report` and security.txt. Signed-out API calls
+   get 401 JSON. After sign-in or sign-up without a `redirect_url`, Clerk opens `/app` (`app/layout.tsx`).
    A Vercel deployment without Clerk keys refuses every request (`lib/authConfig.ts`).
 2. **The browser never calls the API directly.** `NEXT_PUBLIC_API_URL=/backend/api` points the UI at
-   `app/backend/[...path]/route.ts`, which forwards to `BACKEND_URL` with `X-Backend-Key`
+   `app/backend/[...path]/route.ts`, which forwards to `BACKEND_URL` with a 60-second, single-use signed token (`X-Gateway-Token`, signed with `BACKEND_SHARED_SECRET`)
    (`BACKEND_SHARED_SECRET`) and `X-User-Id` (the Clerk user).
 3. **The API refuses requests without the secret** (401), except `/`, `/health` and `/ready`.
    Rate limits (general and AI) are keyed per signed-in user.
@@ -28,7 +30,7 @@ Web app: `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (provisioned by
 `NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up`,
 `NEXT_PUBLIC_API_URL=/backend/api`, `BACKEND_URL`, `BACKEND_SHARED_SECRET` (sensitive).
 Live lab: `LAB_URL=https://insightx.voidcraft.work`, `LAB_SHARED_SECRET` (sensitive; same value as on the VM).
-The UI calls `/lab/lab/*`, which `app/lab/[...path]/route.ts` forwards with `X-Lab-Key` and the Clerk user id.
+The UI calls `/lab/lab/*`, which `app/lab/[...path]/route.ts` forwards with a signed token (`X-Gateway-Token`, signed with `LAB_SHARED_SECRET`) and the Clerk user id.
 Optional: `MONGO_URI`, `DB_NAME` (not set: saves stay in the browser).
 
 API: `BACKEND_SHARED_SECRET` (same value), `AZURE_OPENAI_*` (sensitive), `AI_DAILY_REQUEST_LIMIT`,

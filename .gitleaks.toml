@@ -1,0 +1,49 @@
+# gitleaks configuration: the default rule set, two extra rules, and documented false positives.
+# Every allowlist entry must say why it is not a secret. Never allowlist a real credential,
+# even a rotated one: rotated secrets are removed from history instead (docs/user-actions.md, 0.3).
+# Test: scripts/test-gitleaks-config.sh (fake secrets must be caught, these exceptions ignored).
+# Paths use (^|/) so they match both repo-relative (git mode) and absolute (dir mode) paths.
+
+title = "Breachboard gitleaks config"
+
+[extend]
+useDefault = true
+
+# The default rules missed both of these in this repo's history (audit G1).
+[[rules]]
+id = "groq-api-key"
+description = "Groq API key"
+regex = '''\bgsk_[A-Za-z0-9]{52}\b'''
+keywords = ["gsk_"]
+
+[[rules]]
+id = "mongodb-uri-with-password"
+description = "MongoDB connection string with an embedded password"
+# The password group excludes < and > so <password>-style placeholders do not match.
+regex = '''mongodb(?:\+srv)?://[^\s:/@'"<>]+:([^\s/@'"<>]{3,})@[^\s/'"]+'''
+secretGroup = 1
+keywords = ["mongodb"]
+
+[[allowlists]]
+description = "Detection patterns in the repository secret checker, not secrets"
+paths = ['''(^|/)repo_check/main\.py$''']
+
+[[allowlists]]
+description = "Deliberately fake values in the intentionally vulnerable lab app and a truncated example JWT header"
+regexes = [
+  '''^sk_test_12345abcdefghijklmnop$''',
+  '''^abc123def456ghi789$''',
+  '''^pk_test_123456789$''',
+  '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.*$''',
+]
+
+[[allowlists]]
+description = "YOUR_API_KEY-style placeholders"
+regexes = ['''^(?i)your_[a-z_]*(key|token|secret)$''']
+
+[[allowlists]]
+description = "Placeholder values in example env files and docs"
+# AND: only placeholder-looking values, and only in these files. Without it the paths alone would match.
+condition = "AND"
+regexes = ['''(?i)replace[-_ ]?me''', '''<[A-Z_]+>''', '''(?i)changeme''', '''(?i)your[-_]?(api[-_]?)?key''']
+paths = ['''\.env\.example$''', '''(^|/)docs/''']

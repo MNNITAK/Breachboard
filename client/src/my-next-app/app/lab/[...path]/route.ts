@@ -12,7 +12,6 @@ export const maxDuration = 180;
 const upstream = (): Upstream => ({
   baseUrl: process.env.LAB_URL,
   allowedPrefix: 'lab',
-  secretHeader: 'X-Lab-Key',
   secret: process.env.LAB_SHARED_SECRET,
   label: 'live lab',
   localUserId: 'local-user',

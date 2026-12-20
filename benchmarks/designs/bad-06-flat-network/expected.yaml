@@ -1,0 +1,26 @@
+# Labels for bad-06-flat-network. Frozen; see benchmarks/README.md before changing.
+design: bad-06-flat-network
+status: provisional – needs external review
+category: bad
+title: Flat office network
+summary: Web server, staff PCs and the payroll database share one network with no firewall between them.
+issues:
+- id: flat
+  class: missing-segmentation
+  severity: high
+  components:
+  - web
+  - pay
+  - pc
+  reason: An Internet-facing server sits on the same network as staff PCs and the payroll database with no filtering
+    between them, so one compromise reaches everything.
+  sources:
+  - CWE-653
+  - CIS Critical Security Controls v8 12.2
+  - NIST SP 800-53 SC-7
+acceptable_extra:
+- class: plaintext-transport
+  components:
+  - web
+  - pc
+  reason: SMB between web server and PC is unencrypted.

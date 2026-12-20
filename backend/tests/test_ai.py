@@ -343,3 +343,63 @@ def test_layout_terminates_on_cycles():
     architecture, _ = ai_features.validate_generated(data)
     positions = {(n["position"]["x"], n["position"]["y"]) for n in architecture["nodes"]}
     assert len(positions) == 3, "no two nodes may share a position"
+
+
+# ---------- Groq provider ----------
+
+@pytest.fixture()
+def groq(monkeypatch):
+    """Enable AI through Groq with fake settings and route model calls to a fake."""
+    fake = FakeAzure()
+    values = {
+        "ai_provider_setting": "",
+        "groq_api_key": FAKE_KEY,
+        "groq_model": "openai/gpt-oss-120b",
+        "groq_base_url": "https://unit-test.groq.example/openai/v1",
+        "ai_daily_request_limit": 1000,
+    }
+    saved = {name: getattr(settings, name) for name in values}
+    for name, value in values.items():
+        object.__setattr__(settings, name, value)
+    monkeypatch.setattr(llm, "_transport", httpx.MockTransport(fake))
+    monkeypatch.setattr(llm, "budget", llm._Budget())
+    monkeypatch.setattr(llm, "_dialect", {"token_param": "max_completion_tokens", "temperature": True})
+    monkeypatch.setattr(llm.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(ai_features, "ai_rate_limiter", ai_features.RateLimiter(0))
+    yield fake
+    for name, value in saved.items():
+        object.__setattr__(settings, name, value)
+
+
+def test_groq_request_uses_bearer_auth_and_names_the_model(client, arch, groq):
+    groq.queue(completion("Your biggest risk is OWASP-A01-001."))
+    response = client.post("/api/ai/ask", json={"architecture": arch, "question": "What is my biggest risk?"})
+    assert response.status_code == 200
+    request = groq.requests[0]
+    assert str(request.url) == "https://unit-test.groq.example/openai/v1/chat/completions"
+    assert request.headers["authorization"] == f"Bearer {FAKE_KEY}"
+    assert "api-key" not in request.headers
+    assert groq.body()["model"] == "openai/gpt-oss-120b"
+
+
+def test_groq_status_and_errors_name_groq_settings(client, arch, groq):
+    status = client.get("/api/ai/status").json()
+    assert status["provider"] == "groq" and status["deployment"] == "openai/gpt-oss-120b"
+    assert FAKE_KEY not in json.dumps(status)
+    groq.queue(httpx.Response(401, json={"error": {"message": "Invalid API Key"}}))
+    response = client.post("/api/ai/ask", json={"architecture": arch, "question": "Risk?"})
+    assert response.status_code == 502 and "GROQ_API_KEY" in response.json()["detail"]
+    assert FAKE_KEY not in response.text
+
+
+def test_groq_is_preferred_when_both_are_configured_unless_azure_is_chosen(groq):
+    for name, value in {"azure_endpoint": "https://x.openai.azure.com", "azure_api_key": "k", "azure_deployment": "d"}.items():
+        object.__setattr__(settings, name, value)
+    try:
+        assert settings.ai_provider == "groq"
+        object.__setattr__(settings, "ai_provider_setting", "azure")
+        assert settings.ai_provider == "azure" and settings.ai_model == "d"
+    finally:
+        for name in ("azure_endpoint", "azure_api_key", "azure_deployment"):
+            object.__setattr__(settings, name, "")
+        object.__setattr__(settings, "ai_provider_setting", "")

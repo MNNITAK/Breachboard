@@ -1,0 +1,30 @@
+# Weekly dependency updates (remediation 1.3). CI's dependency-audit job blocks merges with
+# known high/critical advisories; these PRs keep that job green.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /client/src/my-next-app
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /backend-auth
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /frontend-auth
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: pip
+    directory: /backend
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: pip
+    directory: /docker-orchestrator
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directory: /backend
+    schedule: { interval: weekly }

@@ -1,31 +1,30 @@
-"""In-memory sliding-window rate limiter (single process)."""
+"""Fixed one-minute window rate limiter over a shared store (remediation 1.4).
 
-import time
-from collections import deque
-from threading import Lock
-from typing import Deque, Dict
+Counts live in shared_store (Upstash Redis in production), so the limit holds across every
+API instance. Store failures raise shared_store.StoreError; callers answer 503 (fail closed).
+"""
+
+from typing import Optional, Tuple
+
+import shared_store
+
+WINDOW_SECONDS = 60
 
 
 class RateLimiter:
-    """Sliding one-minute window per client address, in memory (single process)."""
-
-    def __init__(self, per_minute: int):
+    def __init__(self, per_minute: int, store=None, prefix: str = "rl") -> None:
         self.per_minute = per_minute
-        self._hits: Dict[str, Deque[float]] = {}
-        self._lock = Lock()
+        self.store = store if store is not None else shared_store.MemoryStore()
+        self.prefix = prefix
+
+    def check(self, key: str) -> Tuple[bool, Optional[int]]:
+        """(allowed, retry_after_seconds). retry_after is None when allowed."""
+        if self.per_minute <= 0:
+            return True, None
+        count, reset_in = self.store.incr_window("%s:%s" % (self.prefix, key), WINDOW_SECONDS)
+        if count > self.per_minute:
+            return False, reset_in
+        return True, None
 
     def allow(self, key: str) -> bool:
-        if self.per_minute <= 0:
-            return True
-        now = time.monotonic()
-        with self._lock:
-            hits = self._hits.setdefault(key, deque())
-            while hits and now - hits[0] > 60:
-                hits.popleft()
-            if len(hits) >= self.per_minute:
-                return False
-            hits.append(now)
-            if len(self._hits) > 10_000:  # bound memory under address churn
-                for stale in [k for k, v in self._hits.items() if not v or now - v[-1] > 60]:
-                    del self._hits[stale]
-            return True
+        return self.check(key)[0]

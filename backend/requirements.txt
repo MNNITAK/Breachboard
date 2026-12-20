@@ -1,5 +1,6 @@
 # Rule-based API (the service the UI uses). No LLM, no network calls.
-fastapi==0.115.5
+# Python 3.11+: FastAPI 0.168 needs it, and the starlette security fixes (>=1.3.1) need 3.10+.
+fastapi==0.168.3
 uvicorn[standard]==0.32.1
 pydantic==2.10.3
 # 4.x supports Python 3.9; reportlab 5 needs Python 3.10+.

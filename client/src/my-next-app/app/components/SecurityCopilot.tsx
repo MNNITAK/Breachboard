@@ -11,6 +11,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bot, Info, Loader2, MessageSquare, SendHorizontal, Sparkles } from 'lucide-react';
 import { Architecture } from '../types';
 import { errorMessage, postJson } from '../config/api';
+import { useAiConsent } from '../config/aiPreference';
 import { formatAnswer } from '../utils/answerText';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -59,6 +60,7 @@ export const SecurityCopilot: React.FC<SecurityCopilotProps> = ({ architecture, 
   const [isAsking, setIsAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const consent = useAiConsent();
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
@@ -67,6 +69,7 @@ export const SecurityCopilot: React.FC<SecurityCopilotProps> = ({ architecture, 
   const ask = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || isAsking) return;
+    if (!(await consent.ensure())) return;
 
     const history = messages.map(({ role, content }) => ({ role, content }));
     setMessages((current) => [...current, { role: 'user', content: trimmed }]);
@@ -103,7 +106,8 @@ export const SecurityCopilot: React.FC<SecurityCopilotProps> = ({ architecture, 
         <p>
           <span className="font-semibold text-indigo-100">AI copilot{deployment ? ` (${deployment})` : ''}.</span>{' '}
           Answers are written by a language model from the rule-based findings for this diagram. The findings
-          and scores in the other tabs are the source of truth; check anything important against them.
+          and scores in the other tabs are the source of truth; check anything important against them. Your
+          diagram and question are sent to Groq for processing.
         </p>
       </div>
 
@@ -236,6 +240,7 @@ export const SecurityCopilot: React.FC<SecurityCopilotProps> = ({ architecture, 
           Ask
         </Button>
       </form>
+      {consent.dialog}
     </div>
   );
 };

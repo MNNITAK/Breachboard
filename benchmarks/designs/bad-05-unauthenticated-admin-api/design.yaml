@@ -1,0 +1,83 @@
+# Benchmark design bad-05-unauthenticated-admin-api. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Admin API without authentication
+  architecture_type: benchmark
+  description: An admin API that can refund orders and change prices is published through an API gateway with authentication
+    set to None.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: gw
+  type: api_gateway
+  name: API gateway
+  properties:
+    security.authentication: None
+    security.authorization: false
+    security.rate_limiting: true
+    features.logging: true
+    zone: cloud_network
+    zone_name: VPC
+- id: admin
+  type: microservice
+  name: Admin service
+  properties:
+    security.service_to_service_auth: false
+    security.input_validation: true
+    network.exposed_to_internet: false
+    zone: cloud_network
+    zone_name: VPC
+- id: db
+  type: managed_database
+  name: Orders DB
+  properties:
+    security.publicly_accessible: false
+    security.encryption_at_rest: true
+    security.encryption_in_transit: true
+    backup.automated_backups: true
+    zone: cloud_network
+    zone_name: VPC
+connections:
+- id: inet__gw
+  source: inet
+  target: gw
+  type: network
+  properties:
+    protocol: rest_https
+    encrypted: true
+- id: gw__admin
+  source: gw
+  target: admin
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: admin__db
+  source: admin
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_vpc
+  name: VPC
+  kind: cloud_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - gw
+  - admin
+  - db

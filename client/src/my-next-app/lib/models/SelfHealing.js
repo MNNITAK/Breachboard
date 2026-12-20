@@ -337,7 +337,7 @@ SelfHealingSchema.statics.generateHealingSessionId = function(architectureId, tr
 
 // Pre-save middleware
 // Runs before validation, because healing_session_id is required
-SelfHealingSchema.pre('validate', function(next) {
+SelfHealingSchema.pre('validate', function() {  // mongoose 9: no next() callback; synchronous hook
   this.updated_at = new Date();
   
   // Auto-generate healing_session_id if not provided
@@ -347,8 +347,6 @@ SelfHealingSchema.pre('validate', function(next) {
       this.trigger_type
     );
   }
-  
-  next();
 });
 
 // Reuse the compiled model across dev hot reloads instead of redefining it

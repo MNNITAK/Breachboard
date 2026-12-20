@@ -1,0 +1,45 @@
+# Benchmark design modern-09-unconfigured. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Three-tier web app, properties not filled in
+  architecture_type: benchmark
+  description: Same shape as good-01 but no component properties set. Whether controls exist is unknown.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties: {}
+- id: lb
+  type: load_balancer
+  name: Load balancer
+  properties: {}
+- id: app
+  type: application_server
+  name: App
+  properties: {}
+- id: db
+  type: relational_database
+  name: Database
+  properties: {}
+connections:
+- id: inet__lb
+  source: inet
+  target: lb
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: lb__app
+  source: lb
+  target: app
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: app__db
+  source: app
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+network_zones: []

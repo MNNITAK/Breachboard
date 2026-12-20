@@ -1,0 +1,77 @@
+# Labels for breach-target-2013. Frozen; see benchmarks/README.md before changing.
+design: breach-target-2013
+status: provisional – needs external review
+category: breach
+title: Target 2013 (reconstruction)
+summary: 'Reconstruction of the 2013 Target breach as described in the US Senate Commerce Committee staff report:
+  credentials stolen from an HVAC vendor were used on a vendor portal, attackers moved to point-of-sale systems,
+  installed card-scraping malware and sent data out over FTP.'
+sources:
+- title: A 'Kill Chain' Analysis of the 2013 Target Data Breach
+  issuer: US Senate Committee on Commerce, Science and Transportation, majority staff
+  date: '2014-03-26'
+  url: https://www.commerce.senate.gov/services/files/24d3c229-4f2f-405d-b8db-a3a67f183883
+  verified: 'NOT machine-verified: the site returned HTTP 403 to automated fetches. A reviewer must confirm the
+    URL and the facts below against the report.'
+issues:
+- id: vendor-access
+  class: third-party-access
+  severity: critical
+  components:
+  - vendor
+  - portal
+  reason: A supplier's credentials gave network access far beyond what an HVAC vendor needs.
+  sources:
+  - ATT&CK T1199
+  - Senate report 2014 (unverified fetch)
+- id: vendor-single-factor
+  class: weak-authentication
+  severity: high
+  components:
+  - portal
+  reason: Vendor access relied on a password alone, so stolen credentials were enough.
+  sources:
+  - CWE-308
+  - Senate report 2014 (unverified fetch)
+- id: pos-reachable
+  class: missing-segmentation
+  severity: critical
+  components:
+  - corp
+  - pos
+  reason: Attackers moved from the vendor-facing systems to point-of-sale terminals; the card environment was not
+    isolated.
+  sources:
+  - PCI DSS v4.0 req. 1
+  - Senate report 2014 (unverified fetch)
+- id: ftp-exfil
+  class: unrestricted-egress
+  severity: high
+  components:
+  - corp
+  - ftp
+  reason: Card data left the network over FTP to an outside server.
+  sources:
+  - ATT&CK T1048
+  - Senate report 2014 (unverified fetch)
+- id: alerts-ignored
+  class: missing-security-logging
+  severity: medium
+  components:
+  - ids
+  reason: Malware alerts were raised but not acted on (a process failure; a design tool can at most flag missing
+    response).
+  sources:
+  - Senate report 2014 (unverified fetch)
+acceptable_extra:
+- class: plaintext-transport
+  components:
+  - corp
+  - pos
+  - ftp
+  - portal
+  reason: SMB/FTP links are unencrypted.
+- class: unencrypted-data-at-rest
+  components:
+  - pos
+  reason: No P2PE or tokenisation on the terminals.

@@ -1,0 +1,8 @@
+# Labels for good-05-bastion-admin. Frozen; see benchmarks/README.md before changing.
+design: good-05-bastion-admin
+status: provisional – needs external review
+category: good
+title: Admin access via VPN and bastion
+summary: Administrators reach private servers only through a client VPN with MFA and a bastion that records sessions.
+issues: []
+acceptable_extra: []

@@ -1,0 +1,11 @@
+# Labels for modern-09-unconfigured. Frozen; see benchmarks/README.md before changing.
+design: modern-09-unconfigured
+status: provisional – needs external review
+category: unknown
+title: Three-tier web app, properties not filled in
+summary: Same shape as good-01 but no component properties set. Whether controls exist is unknown.
+issues: []
+acceptable_extra: []
+notes:
+- 'No defect can be stated as fact: every property is unknown. A correct engine raises assumptions/questions, not
+  critical or high findings. Any critical/high finding here counts as an unsupported claim.'

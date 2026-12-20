@@ -1,0 +1,68 @@
+# Benchmark design good-02-static-site. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Static marketing site
+  architecture_type: benchmark
+  description: Public marketing pages served from a private bucket through a CDN with origin access control. All
+    content is public by design; there is no login and no user data.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: cdn
+  type: cdn
+  name: CDN
+  properties:
+    security.ssl_enabled: true
+    security.ddos_protection: true
+    security.rate_limiting: true
+    zone: cloud_network
+    zone_name: Cloud account
+- id: site
+  type: object_storage
+  name: Site bucket
+  properties:
+    basic.provider: AWS S3
+    security.public_access_blocked: true
+    security.encryption_at_rest: true
+    security.versioning: true
+    security.access_logging: true
+    security.bucket_policy: Read only by the CDN origin access identity
+    monitoring.cloudtrail_enabled: true
+    zone: cloud_network
+    zone_name: Cloud account
+connections:
+- id: inet__cdn
+  source: inet
+  target: cdn
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: cdn__site
+  source: cdn
+  target: site
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_cloud
+  name: Cloud account
+  kind: cloud_network
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - cdn
+  - site

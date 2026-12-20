@@ -4,6 +4,7 @@ import React, { useId, useState } from 'react';
 import { AlertCircle, Bot, LayoutTemplate, Loader2, Sparkles } from 'lucide-react';
 import { errorMessage, postJson } from '../../config/api';
 import { useAiStatus } from '../../config/ai';
+import { useAiConsent } from '../../config/aiPreference';
 import { BackendConnection, BackendNode } from '../../utils/architectureConversion';
 import { Modal } from '../ui/modal';
 import { Button } from '../ui/button';
@@ -59,6 +60,7 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
   const promptId = useId();
   const ai = useAiStatus();
   const useAi = ai.enabled && ai.features.includes('generate-architecture');
+  const consent = useAiConsent();
 
   if (!isOpen) return null;
 
@@ -67,6 +69,8 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
       setError('Please enter a description for your architecture');
       return;
     }
+
+    if (useAi && !(await consent.ensure())) return;
 
     setIsGenerating(true);
     setError('');
@@ -256,6 +260,7 @@ export const AISuggestionModal: React.FC<AISuggestionModalProps> = ({
           </div>
         )}
       </div>
+      {consent.dialog}
     </Modal>
   );
 };

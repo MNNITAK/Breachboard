@@ -5,7 +5,7 @@
  * (Node 22+ for the global WebSocket), so it adds no dependencies.
  *
  *   npm run dev -- -p 3000          # in one terminal
- *   npm run test:e2e                # in another (optionally: npm run test:e2e -- http://localhost:3000/)
+ *   npm run test:e2e                # in another (optionally: npm run test:e2e -- http://localhost:3000/app)
  *
  * Use the same host name the dev server prints (localhost): Next.js blocks dev
  * resources requested from another origin such as 127.0.0.1.
@@ -21,7 +21,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const APP = process.argv[2] || 'http://localhost:3000/';
+const APP = process.argv[2] || 'http://localhost:3000/app';
 const CHROME =
   process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 // Origin of the analysis backend (without the /api prefix), used only to probe whether it is running

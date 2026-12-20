@@ -6,20 +6,28 @@ environment of real containers built from the user's diagram, list and run
 attacks against it, and tear it down.
 
 Safety model
-- Every endpoint except /health requires LAB_SHARED_SECRET in X-Lab-Key. Without the
-  secret configured the API refuses everything (fail closed).
+- Every endpoint except /health requires a short-lived token signed with LAB_SHARED_SECRET
+  (X-Gateway-Token; gateway_token.py): valid for 60 seconds, once, for this exact method,
+  path, user and body. The secret itself is never sent. Without the secret configured the
+  API refuses everything (fail closed).
+- Per-user limits: LAB_REQUESTS_PER_MINUTE on every endpoint and LAB_ATTACKS_PER_MINUTE on
+  attacks, answered with 429 and Retry-After. This API is a single process, so its in-memory
+  counters and nonce cache are complete (no shared store needed).
 - The vulnerable containers publish no host ports (LAB_PUBLISH_PORTS=false); only this
   API is reachable, and only through Caddy.
 - One environment at a time (the VM has 1 GB of RAM), owned by one user (X-User-Id,
   set by the web app from the signed-in session), removed after LAB_ENV_TTL_SECONDS.
 - Attacks are real (orchestrator.execute_attack runs the insightx/attacker container on
   the environment's internal network only; read-only, targets limited to that lab).
+- Containment: no lab starts unless the host firewall checker (deploy/gcp-lab/lab-firewall.sh)
+  has confirmed every rule within the last few minutes (lab_runtime.firewall_status).
+- Cleanup: every lab resource carries breachboard.lab_id; lab_reaper.py (systemd timer)
+  removes anything older than 20 minutes even if this process has crashed.
 
 Run: uvicorn lab_api:app --host 127.0.0.1 --port 8090
 """
 
 import asyncio
-import hmac
 import logging
 import os
 import re
@@ -33,6 +41,8 @@ os.environ.setdefault("LAB_PUBLISH_PORTS", "false")
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
+import gateway_token  # noqa: E402
+import lab_runtime  # noqa: E402
 from orchestrator import orchestrator  # noqa: E402
 
 logger = logging.getLogger("insightx.lab_api")
@@ -41,6 +51,7 @@ SECRET = os.environ.get("LAB_SHARED_SECRET", "").strip()
 ENV_TTL_SECONDS = int(os.environ.get("LAB_ENV_TTL_SECONDS", "900"))
 CREATE_TIMEOUT_SECONDS = int(os.environ.get("LAB_CREATE_TIMEOUT_SECONDS", "150"))
 ATTACKS_PER_MINUTE = int(os.environ.get("LAB_ATTACKS_PER_MINUTE", "6"))
+REQUESTS_PER_MINUTE = int(os.environ.get("LAB_REQUESTS_PER_MINUTE", "60"))
 MAX_BODY_BYTES = 1_000_000
 
 # Container templates the orchestrator can run, in the order they are placed.
@@ -96,6 +107,32 @@ def plan_components(nodes: List[Dict[str, Any]]) -> Dict[str, Any]:
 _lock = asyncio.Lock()
 _env: Optional[Dict[str, Any]] = None
 _attack_hits: Dict[str, Deque[float]] = {}
+_request_hits: Dict[str, Deque[float]] = {}
+_nonces: Dict[str, float] = {}
+
+
+def _seen_before(nonce: str, ttl: int) -> bool:
+    """Single-use nonces for gateway tokens (one process, so a dict is the whole store)."""
+    now = _now()
+    if len(_nonces) > 10_000:
+        for stale in [n for n, expires in _nonces.items() if expires <= now]:
+            del _nonces[stale]
+    if _nonces.get(nonce, 0) > now:
+        return True
+    _nonces[nonce] = now + ttl
+    return False
+
+
+def _limit(hits_by_user: Dict[str, Deque[float]], user: str, per_minute: int) -> Optional[int]:
+    """None if allowed (and counted); otherwise seconds until the oldest hit leaves the window."""
+    hits = hits_by_user.setdefault(user, deque())
+    now = _now()
+    while hits and now - hits[0] >= 60:
+        hits.popleft()
+    if len(hits) >= per_minute:
+        return max(1, int(60 - (now - hits[0]) + 0.999))
+    hits.append(now)
+    return None
 
 
 def _now() -> float:
@@ -130,14 +167,15 @@ async def _destroy(env_id: str) -> None:
 
 
 def _remove_leftovers() -> None:
-    """Remove lab containers and networks left by a previous run of this service."""
+    """Remove lab containers (with their volumes) and networks left by a previous run of this service."""
     client = orchestrator.client
-    for container in client.containers.list(all=True, filters={"label": "insightx.environment"}):
-        try:
-            container.remove(force=True)
-        except Exception as exc:  # pragma: no cover - best effort
-            logger.warning("could not remove %s: %s", container.name, exc)
-    for network in client.networks.list(filters={"label": "insightx.type=security_testing"}):
+    for label in (lab_runtime.LABEL_LAB_ID, "insightx.environment"):
+        for container in client.containers.list(all=True, filters={"label": label}):
+            try:
+                container.remove(force=True, v=True)
+            except Exception as exc:  # pragma: no cover - best effort; the reaper retries
+                logger.warning("could not remove %s: %s", container.name, exc)
+    for network in client.networks.list(filters={"label": lab_runtime.LABEL_LAB_ID}):
         try:
             network.remove()
         except Exception as exc:  # pragma: no cover - best effort
@@ -165,8 +203,9 @@ async def _startup() -> None:
     asyncio.create_task(_reaper())
 
 
-def _error(status: int, message: str, **extra: Any) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"detail": message, **extra})
+def _error(status: int, message: str, retry_after: Optional[int] = None, **extra: Any) -> JSONResponse:
+    headers = {"Retry-After": str(retry_after)} if retry_after else None
+    return JSONResponse(status_code=status, content={"detail": message, **extra}, headers=headers)
 
 
 @app.middleware("http")
@@ -175,15 +214,21 @@ async def _guard(request: Request, call_next):
         return await call_next(request)
     if not SECRET:
         return _error(503, "Lab API is not configured")
-    supplied = request.headers.get("X-Lab-Key", "")
-    if not hmac.compare_digest(supplied.encode(), SECRET.encode()):
-        return _error(401, "Unauthorized")
-    user = request.headers.get("X-User-Id", "")
-    if not _SAFE_ID.match(user):
-        return _error(400, "X-User-Id is required")
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > MAX_BODY_BYTES:
         return _error(413, "Request body is too large")
+    user = request.headers.get("X-User-Id", "")
+    path = request.url.path + ("?" + request.url.query if request.url.query else "")
+    ok, reason = gateway_token.verify(SECRET, request.headers.get(gateway_token.TOKEN_HEADER, ""), request.method,
+                                      path, user, await request.body(), _seen_before)
+    if not ok:
+        logger.warning("refused %s %s: %s", request.method, request.url.path, reason)
+        return _error(401, "Unauthorized")
+    if not _SAFE_ID.match(user):
+        return _error(400, "X-User-Id is required")
+    retry_after = _limit(_request_hits, user, REQUESTS_PER_MINUTE)
+    if retry_after:
+        return _error(429, "Too many requests; slow down", retry_after=retry_after)
     request.state.user = user
     return await call_next(request)
 
@@ -211,6 +256,7 @@ async def status(request: Request) -> Dict[str, Any]:
         "ttl_seconds": ENV_TTL_SECONDS,
         "supported_types": list(SUPPORTED),
         "attacks_simulated": False,
+        "containment": dict(zip(("ok", "reason"), lab_runtime.firewall_status())),
     }
 
 
@@ -227,6 +273,10 @@ async def create_environment(request: Request):
     plan = plan_components(nodes)
     if not plan["components"]:
         return _error(422, "Nothing in this diagram maps to a lab container", skipped=plan["skipped"])
+    contained, reason = lab_runtime.firewall_status()
+    if not contained:
+        logger.error("refusing to start a lab: %s", reason)
+        return _error(503, "The lab is unavailable: its host firewall is not confirmed (%s)." % reason)
 
     async with _lock:
         if _env is not None:
@@ -293,13 +343,10 @@ async def run_attack(env_id: str, request: Request):
     if attack_id not in available:
         return _error(422, "Unknown attack_id", available=sorted(available))
 
-    hits = _attack_hits.setdefault(request.state.user, deque())
+    retry_after = _limit(_attack_hits, request.state.user, ATTACKS_PER_MINUTE)
+    if retry_after:
+        return _error(429, "Too many attacks; wait a minute", retry_after=retry_after)
     now = _now()
-    while hits and now - hits[0] > 60:
-        hits.popleft()
-    if len(hits) >= ATTACKS_PER_MINUTE:
-        return _error(429, "Too many attacks; wait a minute")
-    hits.append(now)
 
     try:
         result = await orchestrator.execute_attack(env_id, attack_id)

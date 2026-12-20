@@ -1,0 +1,23 @@
+# Labels for bad-10-unpatched-edge. Frozen; see benchmarks/README.md before changing.
+design: bad-10-unpatched-edge
+status: provisional – needs external review
+category: bad
+title: Unpatched Internet-facing web server
+summary: The public web server has not been patched for over 90 days and has no vulnerability scanning.
+issues:
+- id: unpatched
+  class: known-vulnerable-component
+  severity: high
+  components:
+  - web
+  reason: An Internet-facing server more than 90 days behind on patches; exploitation of known vulnerabilities in
+    edge services is among the most common initial-access methods.
+  sources:
+  - CWE-1395
+  - CIS Critical Security Controls v8 7.4, 7.7
+  - CISA Known Exploited Vulnerabilities catalog
+acceptable_extra:
+- class: injection
+  components:
+  - web
+  reason: No WAF in front of the web server.

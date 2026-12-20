@@ -1,0 +1,37 @@
+# Labels for bad-07-default-creds-cameras. Frozen; see benchmarks/README.md before changing.
+design: bad-07-default-creds-cameras
+status: provisional – needs external review
+category: bad
+title: IP cameras with default passwords
+summary: Security cameras keep factory credentials and are reachable from the Internet for remote viewing.
+issues:
+- id: cam-default
+  class: default-credentials
+  severity: critical
+  components:
+  - cam1
+  - cam2
+  reason: Internet-reachable devices still use factory credentials; botnets (e.g. Mirai) log in to exactly these.
+  sources:
+  - CWE-1392
+  - CIS Critical Security Controls v8 4.7
+- id: cam-http
+  class: plaintext-transport
+  severity: medium
+  components:
+  - cam1
+  - cam2
+  reason: Remote viewing and logins use plain HTTP.
+  sources:
+  - CWE-319
+acceptable_extra:
+- class: missing-segmentation
+  components:
+  - cam1
+  - cam2
+  reason: Cameras share the office LAN.
+- class: known-vulnerable-component
+  components:
+  - cam1
+  - cam2
+  reason: Automatic updates are off.

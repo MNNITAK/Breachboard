@@ -12,8 +12,9 @@ EXPERIMENTAL. Not called by the InsightX web app or its backends.
   (image insightx/attacker) attached only to the environment's own network. It
   contacts only that environment's containers and is read-only (see
   lab_attacks.py). The older attack-scripts/ are not used.
-- LAB_INTERNAL_NETWORK=true (the default) makes each environment's network
-  internal: the vulnerable containers have no route to the internet.
+- Each environment's network is internal, on a /24 of the lab pool (lab_runtime.py),
+  so the host firewall (deploy/gcp-lab/lab-firewall.sh) can keep it away from the VM,
+  the internet and other labs. Database files live on tmpfs: labs leave no volumes.
 """
 
 import docker
@@ -26,6 +27,8 @@ from pathlib import Path
 import asyncio
 import os
 import yaml
+
+from lab_runtime import ATTACKER_RESTRICTIONS, create_lab_network, lab_labels
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -42,6 +45,13 @@ LAB_INTERNAL_NETWORK = os.environ.get("LAB_INTERNAL_NETWORK", "true").strip().lo
 ATTACKER_IMAGE = os.environ.get("LAB_ATTACKER_IMAGE", "insightx/attacker")
 ATTACK_TIMEOUT_SECONDS = int(os.environ.get("LAB_ATTACK_TIMEOUT_SECONDS", "150"))
 LAB_PUBLISH_PORTS = os.environ.get("LAB_PUBLISH_PORTS", "true").strip().lower() not in ("0", "false", "no")
+
+# Paths kept in memory (tmpfs) instead of a Docker volume, per component type. The MySQL image
+# declares VOLUME /var/lib/mysql; mounting tmpfs there means no anonymous volume is ever created,
+# so nothing is left on disk when a lab ends or the Lab API crashes.
+TMPFS_MOUNTS = {
+    "database_server": {"/var/lib/mysql": "size=256m", "/var/log/mysql": "size=16m"},
+}
 
 
 def _memory_limits() -> Dict[str, str]:
@@ -268,7 +278,7 @@ class VirtualEnvironmentOrchestrator:
             
             # Create Docker network
             network_name = f"insightx_{environment_id}"
-            network = self._create_docker_network(network_name)
+            network = self._create_docker_network(network_name, environment_id)
             
             # Deploy components as containers
             containers = {}
@@ -305,41 +315,24 @@ class VirtualEnvironmentOrchestrator:
             await self._cleanup_environment(environment_id)
             raise
     
-    def _create_docker_network(self, network_name: str):
-        """Create isolated Docker network for environment"""
+    def _create_docker_network(self, network_name: str, environment_id: str):
+        """Create the environment's network: internal bridge on a /24 of the lab pool (lab_runtime)."""
         try:
-            # Remove existing network if exists
             try:
                 existing = self.client.networks.get(network_name)
                 existing.remove()
                 logger.info(f"🗑️ Removed existing network: {network_name}")
             except docker.errors.NotFound:
                 pass
-            
-            # Create new network
-            network = self.client.networks.create(
-                name=network_name,
-                driver="bridge",
-                # Internal: no gateway to the outside, so a compromised container cannot
-                # reach the internet or the VM's other services.
-                internal=LAB_INTERNAL_NETWORK,
-                options={
-                    "com.docker.network.bridge.enable_icc": "true",
-                    "com.docker.network.bridge.enable_ip_masquerade": "false" if LAB_INTERNAL_NETWORK else "true"
-                },
-                labels={
-                    "insightx.environment": "virtual_sandbox",
-                    "insightx.type": "security_testing"
-                }
-            )
-            
+            if not LAB_INTERNAL_NETWORK:
+                raise RuntimeError("LAB_INTERNAL_NETWORK=false is no longer supported: lab networks are always internal")
+            network = create_lab_network(self.client, network_name, environment_id)
             logger.info(f"🌐 Created Docker network: {network_name}")
             return network
-            
         except Exception as e:
             logger.error(f"❌ Failed to create network {network_name}: {e}")
             raise
-    
+
     async def _deploy_component(self, component_data: Dict, network_name: str, environment_id: str):
         """Deploy a single component as Docker container"""
         component_type = component_data.get('type', 'unknown')
@@ -358,7 +351,7 @@ class VirtualEnvironmentOrchestrator:
                 existing_containers = self.client.containers.list(all=True, filters={'name': f"insightx_{environment_id}_{component_id}"})
                 for container in existing_containers:
                     logger.info(f"🗑️ Removing existing container: {container.name}")
-                    container.remove(force=True)
+                    container.remove(force=True, v=True)
             except Exception as e:
                 logger.debug(f"No existing containers to remove: {e}")
             
@@ -388,7 +381,9 @@ class VirtualEnvironmentOrchestrator:
                         'mode': 'rw'
                     }
                 },
+                'tmpfs': TMPFS_MOUNTS.get(component_type, {}),
                 'labels': {
+                    **lab_labels(environment_id, f"target:{component_type}"),
                     'insightx.environment': environment_id,
                     'insightx.component.type': component_type,
                     'insightx.component.id': component_id,
@@ -643,15 +638,10 @@ class VirtualEnvironmentOrchestrator:
             [attack_id],
             environment={"LAB_TARGETS": json.dumps(targets)},
             network=environment["network"].name,
-            labels={"insightx.environment": environment["id"], "insightx.component.type": "attacker"},
-            mem_limit="160m",
-            memswap_limit="320m",
-            pids_limit=64,
-            cap_drop=["ALL"],
-            security_opt=["no-new-privileges"],
-            read_only=True,
-            tmpfs={"/tmp": "size=16m"},
+            labels={**lab_labels(environment["id"], "attacker"),
+                    "insightx.environment": environment["id"], "insightx.component.type": "attacker"},
             detach=True,
+            **ATTACKER_RESTRICTIONS,
         )
         try:
             outcome = container.wait(timeout=ATTACK_TIMEOUT_SECONDS)
@@ -664,9 +654,9 @@ class VirtualEnvironmentOrchestrator:
                     "data_accessed": [], "attack_timeline": []}
         finally:
             try:
-                container.remove(force=True)
-            except Exception:
-                pass
+                container.remove(force=True, v=True)
+            except Exception as exc:
+                logger.warning(f"⚠️ Could not remove attacker container (the reaper will): {exc}")
         try:
             return json.loads(output.splitlines()[-1])
         except (ValueError, IndexError):
@@ -727,7 +717,7 @@ class VirtualEnvironmentOrchestrator:
                 for container in environment.get('containers', {}).values():
                     try:
                         container.stop(timeout=10)
-                        container.remove()
+                        container.remove(v=True)
                         logger.info(f"🗑️ Removed container: {container.name}")
                     except Exception as e:
                         logger.warning(f"⚠️ Error removing container: {e}")

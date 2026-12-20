@@ -1,0 +1,20 @@
+# Labels for bad-05-unauthenticated-admin-api. Frozen; see benchmarks/README.md before changing.
+design: bad-05-unauthenticated-admin-api
+status: provisional – needs external review
+category: bad
+title: Admin API without authentication
+summary: An admin API that can refund orders and change prices is published through an API gateway with authentication
+  set to None.
+issues:
+- id: admin-noauth
+  class: missing-authentication
+  severity: critical
+  components:
+  - gw
+  - admin
+  reason: 'Anyone on the Internet can call privileged admin operations: the gateway authenticates nothing and the
+    service trusts the gateway.'
+  sources:
+  - CWE-306
+  - OWASP API Security Top 10 2023 API2/API5
+acceptable_extra: []

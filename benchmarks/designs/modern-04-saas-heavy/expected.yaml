@@ -1,0 +1,21 @@
+# Labels for modern-04-saas-heavy. Frozen; see benchmarks/README.md before changing.
+design: modern-04-saas-heavy
+status: provisional – needs external review
+category: modern
+title: SaaS-first company with one unmanaged app
+summary: Staff use several SaaS apps through SSO with MFA, except the HR platform, which uses its own passwords
+  with no MFA and holds employee records.
+issues:
+- id: hr-no-mfa
+  class: weak-authentication
+  severity: high
+  components:
+  - hr
+  reason: Confidential employee data protected by a password alone, outside SSO (so no MFA, no central offboarding).
+  sources:
+  - CWE-308
+  - CIS Critical Security Controls v8 6.3, 6.7
+acceptable_extra: []
+notes:
+- Everything here is on the Internet by design (SaaS). Reporting 'database exposed' or 'no firewall' is a false
+  alarm.

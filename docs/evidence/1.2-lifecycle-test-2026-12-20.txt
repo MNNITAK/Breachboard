@@ -1,0 +1,26 @@
+10:33:49 lab 1 (eb26a797aed6d): done; containers=0 networks=0 new_volumes=0
+10:34:14 lab 2 (ee33699df2af7): done; containers=0 networks=0 new_volumes=0
+10:34:37 lab 3 (e7bc35c1a3843): done; containers=0 networks=0 new_volumes=0
+10:35:01 lab 4 (ecf3fab161fa6): done; containers=0 networks=0 new_volumes=0
+10:35:40 lab 5 (e0f40630eb067): done; containers=0 networks=0 new_volumes=0
+10:36:31 lab 6 (e0419e7d39245): done; containers=0 networks=0 new_volumes=0
+10:37:13 lab 7 (ecee431b9a516): done; containers=0 networks=0 new_volumes=0
+10:38:11 lab 8 (e465a7459762b): done; containers=0 networks=0 new_volumes=0
+10:38:56 lab 9 (ea7e3b06b8a6a): done; containers=0 networks=0 new_volumes=0
+10:39:07 lab 10 (ef6d35cbcc2f6): created; killing the Lab API mid-lab
+10:39:09 lab 10: API state inactive; resources now: containers=2 networks=1 new_volumes=0
+10:39:10 waiting 1500s with the Lab API down (reaper only)
+{"containers": ["insightx_ef6d35cbcc2f6_c2_1797763144", "insightx_ef6d35cbcc2f6_c1_1797763137"], "networks": ["insightx_ef6d35cbcc2f6"], "volumes": [], "errors": []}
+11:04:12 CHECK 1: containers=0 networks=0 new_volumes=0
+11:04:42 lab 11 (e12a45095b3dd): done; containers=0 networks=0 new_volumes=0
+11:05:03 lab 12 (e3988c84a0a77): done; containers=0 networks=0 new_volumes=0
+11:05:26 lab 13 (ef742e2df6449): done; containers=0 networks=0 new_volumes=0
+11:05:51 lab 14 (e4d8de6195431): done; containers=0 networks=0 new_volumes=0
+11:06:28 lab 15 (e26a3a8ce2e1f): done; containers=0 networks=0 new_volumes=0
+11:07:16 lab 16 (eb57fba8be849): done; containers=0 networks=0 new_volumes=0
+11:08:07 lab 17 (e29164b294c3b): done; containers=0 networks=0 new_volumes=0
+11:08:48 lab 18 (ea0947b4a0bf5): done; containers=0 networks=0 new_volumes=0
+11:09:34 lab 19 (e4f9c4ed5ea89): done; containers=0 networks=0 new_volumes=0
+11:10:25 lab 20 (e6871aa4d1dfa): done; containers=0 networks=0 new_volumes=0
+11:10:26 CHECK 2: containers=0 networks=0 new_volumes=0
+11:10:26 RESULT: PASS

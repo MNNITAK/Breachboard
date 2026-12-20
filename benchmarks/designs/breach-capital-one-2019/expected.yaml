@@ -1,0 +1,68 @@
+# Labels for breach-capital-one-2019. Frozen; see benchmarks/README.md before changing.
+design: breach-capital-one-2019
+status: provisional – needs external review
+category: breach
+title: Capital One 2019 (reconstruction)
+summary: 'Reconstruction of the publicly described 2019 Capital One cloud incident: a misconfigured web application
+  firewall on a cloud VM was used to obtain the VM role''s credentials, which could read customer data in storage
+  buckets.'
+sources:
+- title: 2019 Capital One Cyber Incident – What Happened
+  issuer: Capital One
+  url: https://www.capitalone.com/digital/facts2019/
+  verified: '2026-12-20: page fetched; states about 100M US and 6M Canadian individuals affected and a ''configuration
+    vulnerability''.'
+- title: OCC Assesses $80 Million Civil Money Penalty Against Capital One (News Release 2020-101)
+  issuer: Office of the Comptroller of the Currency
+  date: '2020-08-06'
+  url: https://www.occ.gov/news-issuances/news-releases/2020/nr-occ-2020-101.html
+  verified: '2026-12-20: page fetched; cites failure to establish effective risk assessment before migrating to
+    the cloud.'
+- title: United States v. Paige A. Thompson, criminal complaint
+  issuer: US Attorney's Office, Western District of Washington
+  date: '2019-07-29'
+  url: https://www.justice.gov/usao-wdwa/press-release/file/1188626/download
+  verified: 'NOT machine-verified: the site served a bot challenge. The WAF misconfiguration, role credentials and
+    bucket access details below come from this complaint as widely reported; a reviewer must check them against
+    the document.'
+issues:
+- id: ssrf-imds
+  class: ssrf-metadata-credentials
+  severity: critical
+  components:
+  - waf
+  reason: The Internet-facing WAF VM could be induced to request the instance metadata service (IMDSv1), exposing
+    its role credentials (per the DOJ complaint; Capital One describes a 'configuration vulnerability').
+  sources:
+  - CWE-918
+  - ATT&CK T1552.005
+  - DOJ complaint (unverified fetch)
+- id: role-overprivileged
+  class: excessive-privilege
+  severity: critical
+  components:
+  - waf
+  - s3
+  reason: A WAF needs no access to customer data, yet its role could list and read the customer-data buckets.
+  sources:
+  - CWE-250
+  - ATT&CK T1078.004
+  - NIST SP 800-53 AC-6
+  - DOJ complaint (unverified fetch)
+- id: no-anomaly-detection
+  class: missing-security-logging
+  severity: medium
+  components:
+  - s3
+  - logs
+  reason: Bulk reads of the buckets were not detected by the bank's own monitoring (reported to it by an outside
+    tip, per Capital One's FAQ).
+  sources:
+  - ATT&CK T1530
+  - CIS Critical Security Controls v8 8.11
+acceptable_extra:
+- class: unrestricted-egress
+  components:
+  - waf
+  - sg
+  reason: Egress from the WAF is unrestricted.

@@ -130,9 +130,10 @@ export const verifyOtpCode = async (req: Request, res: Response) => {
 
     if (role === "owner") {
       companyCode = await createUniqueCompanyCode();
-      const company = await Company.create({ name: companyName, companyCode, ownerEmail: email });
+      // companyName is non-null here (checked above for owners); "?? undefined" satisfies mongoose 9 types.
+      const company = await Company.create({ name: companyName ?? undefined, companyCode, ownerEmail: email });
       try {
-        await User.create({ name, email, role: "owner", companyName, companyCode });
+        await User.create({ name, email, role: "owner", companyName: companyName ?? undefined, companyCode });
       } catch (error) {
         // Do not leave a company without its owner.
         await Company.deleteOne({ _id: company._id });

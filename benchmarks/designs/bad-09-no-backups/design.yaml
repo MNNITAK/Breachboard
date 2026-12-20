@@ -1,0 +1,79 @@
+# Benchmark design bad-09-no-backups. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Business data with no backups
+  architecture_type: benchmark
+  description: The only copy of the accounting database and file share lives on one server; no backups exist.
+nodes:
+- id: pc
+  type: user_workstation
+  name: Staff PC
+  properties:
+    basic.managed: true
+    security.patch_level: Current
+    zone: corporate_network
+    zone_name: Office
+- id: fs
+  type: network_file_share
+  name: Shared drive
+  properties:
+    security.encryption_at_rest: true
+    security.smb_encryption: true
+    resilience.snapshots: false
+    resilience.backup_frequency: None
+    zone: corporate_network
+    zone_name: Office
+- id: db
+  type: database
+  name: Accounting DB
+  properties:
+    database.replication: None
+    security.encryption_at_rest: true
+    security.encryption_in_transit: true
+    security.exposed_to_internet: false
+    data_classification.data_sensitivity: Restricted
+    backup.backup_enabled: false
+    backup.backup_frequency: None
+    zone: corporate_network
+    zone_name: Office
+- id: fw
+  type: firewall
+  name: Office firewall
+  properties:
+    configuration.default_policy: Deny All
+    security.logging_enabled: true
+    zone: corporate_network
+    zone_name: Office
+connections:
+- id: pc__fs
+  source: pc
+  target: fs
+  type: network
+  properties:
+    protocol: smb3_encrypted
+    encrypted: true
+- id: pc__db
+  source: pc
+  target: db
+  type: network
+  properties:
+    protocol: mssql_tds_tls
+    encrypted: true
+- id: pc__fw
+  source: pc
+  target: fw
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_office
+  name: Office
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - pc
+  - fs
+  - db
+  - fw

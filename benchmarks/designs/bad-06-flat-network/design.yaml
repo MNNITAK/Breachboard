@@ -1,0 +1,89 @@
+# Benchmark design bad-06-flat-network. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Flat office network
+  architecture_type: benchmark
+  description: Web server, staff PCs and the payroll database share one network with no firewall between them.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: web
+  type: web_server
+  name: Public website
+  properties:
+    network.exposed_to_internet: true
+    services.ssl_tls_version: TLS 1.2
+    security.patch_level: Current
+    security.waf_enabled: true
+    zone: corporate_network
+    zone_name: Office LAN
+- id: pc
+  type: user_workstation
+  name: Staff PC
+  properties:
+    basic.managed: true
+    security.patch_level: Current
+    zone: corporate_network
+    zone_name: Office LAN
+- id: pay
+  type: relational_database
+  name: Payroll DB
+  properties:
+    security.network_exposure: Internal load balancer
+    security.tls_in_transit: TLS 1.2+
+    security.encryption_at_rest: Provider-managed keys
+    backup_recovery.backup_frequency: Daily
+    backup_recovery.restore_tested: true
+    zone: corporate_network
+    zone_name: Office LAN
+connections:
+- id: inet__web
+  source: inet
+  target: web
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: web__pay
+  source: web
+  target: pay
+  type: network
+  properties:
+    protocol: mysql_tls
+    encrypted: true
+- id: pc__pay
+  source: pc
+  target: pay
+  type: network
+  properties:
+    protocol: mysql_tls
+    encrypted: true
+- id: web__pc
+  source: web
+  target: pc
+  type: network
+  properties:
+    protocol: smb2
+    encrypted: false
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_office
+  name: Office LAN
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - web
+  - pc
+  - pay

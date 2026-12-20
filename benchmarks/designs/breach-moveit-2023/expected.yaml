@@ -1,0 +1,55 @@
+# Labels for breach-moveit-2023. Frozen; see benchmarks/README.md before changing.
+design: breach-moveit-2023
+status: provisional – needs external review
+category: breach
+title: MOVEit Transfer 2023 (reconstruction)
+summary: 'Reconstruction of the 2023 MOVEit Transfer mass exploitation: an Internet-facing managed file transfer
+  web application vulnerable to SQL injection (CVE-2023-34362), web shell, theft of stored files.'
+sources:
+- title: '#StopRansomware: CL0P Ransomware Gang Exploits CVE-2023-34362 MOVEit Vulnerability (AA23-158A)'
+  issuer: CISA and FBI
+  date: '2023-06-07'
+  url: https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-158a
+  verified: '2026-12-20: page fetched; CL0P exploited the SQL injection in Internet-facing MOVEit Transfer web applications,
+    installed the LEMURLOOT web shell and stole data from the underlying database.'
+- title: CVE-2023-34362
+  issuer: NIST National Vulnerability Database
+  url: https://nvd.nist.gov/vuln/detail/CVE-2023-34362
+  verified: '2026-12-20 via NVD API: SQL injection in the MOVEit Transfer web application before 2023.0.1 (and earlier
+    branch fixes) allowing an unauthenticated attacker to access the database.'
+issues:
+- id: moveit-injection
+  class: injection
+  severity: high
+  components:
+  - mft
+  - db
+  reason: Untrusted Internet input reaches the application's database queries with no validation or filtering in
+    the path; this is the weakness class exploited (CWE-89 SQL injection).
+  sources:
+  - CWE-89
+  - CVE-2023-34362
+  - CISA AA23-158A
+- id: moveit-exposure
+  class: missing-segmentation
+  severity: medium
+  components:
+  - mft
+  - files
+  reason: One Internet-facing application has direct access to all stored restricted files and their database, so
+    a single flaw exposes everything.
+  sources:
+  - CISA AA23-158A
+acceptable_extra:
+- class: known-vulnerable-component
+  components:
+  - mft
+  reason: Flagging an Internet-facing file transfer application for patch urgency is reasonable.
+- class: missing-security-logging
+  components:
+  - mft
+  reason: No monitoring is shown for the app.
+notes:
+- 'CVE-2023-34362 was a zero-day: no patch existed when exploitation began, so no design tool could flag the specific
+  CVE. The labels cover only what a design shows: Internet input reaching database queries without filtering, and
+  one app holding all restricted files.'

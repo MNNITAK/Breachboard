@@ -1,0 +1,145 @@
+# Benchmark design good-06-kubernetes. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Kubernetes service, hardened
+  architecture_type: benchmark
+  description: 'Public service on Kubernetes: WAF and TLS load balancer in front, restricted pods with network policies
+    and mesh mTLS, workload identity to a private database.'
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: waf
+  type: waf
+  name: WAF
+  properties:
+    protection.owasp_top_10: true
+    protection.sql_injection: true
+    protection.ddos_protection: true
+    configuration.blocking_mode: Block
+    configuration.rate_limiting: true
+    logging.log_destination: SIEM
+    zone: dmz
+    zone_name: Edge
+- id: lb
+  type: load_balancer
+  name: Ingress load balancer
+  properties:
+    security.ssl_termination: true
+    security.tls_version: TLS 1.2
+    security.access_logs: true
+    zone: dmz
+    zone_name: Edge
+- id: k8s
+  type: kubernetes_cluster
+  name: Cluster
+  properties:
+    basic.platform: GKE
+    security.rbac_enabled: true
+    security.pod_security_policies: true
+    security.network_policies: true
+    security.secrets_encryption: true
+    security.audit_logging: true
+    security.admission_controllers: true
+    security.vulnerability_scanning: true
+    networking.service_mesh: Istio
+    compute.auto_scaling: true
+    zone: private_subnet
+    zone_name: Cluster network
+- id: pod
+  type: kubernetes_pod
+  name: API pods
+  properties:
+    basic.workload_kind: Deployment
+    security_context.pod_security_standard: Restricted
+    security_context.run_as_non_root: true
+    security_context.read_only_root_filesystem: true
+    security_context.allow_privilege_escalation: false
+    security_context.capabilities_drop_all: true
+    security_context.seccomp_profile: RuntimeDefault
+    security_context.host_network_pid_ipc: false
+    security_context.hostpath_volumes: false
+    identity.automount_service_account_token: false
+    identity.workload_identity: GKE Workload Identity
+    identity.rbac_least_privilege: true
+    identity.secrets_mounting: CSI Secrets Store
+    networking.network_policy: Default deny + explicit allow
+    networking.service_mesh_mtls: true
+    scaling.replicas: 3
+    scaling.autoscaler: HPA (CPU/memory)
+    scaling.resource_requests_limits_set: true
+    zone: private_subnet
+    zone_name: Cluster network
+- id: db
+  type: managed_database
+  name: Database
+  properties:
+    basic.service: Cloud SQL
+    security.publicly_accessible: false
+    security.encryption_at_rest: true
+    security.encryption_in_transit: true
+    security.iam_authentication: true
+    compute.multi_az: true
+    backup.automated_backups: true
+    backup.point_in_time_recovery: true
+    zone: private_subnet
+    zone_name: Cluster network
+connections:
+- id: inet__waf
+  source: inet
+  target: waf
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: waf__lb
+  source: waf
+  target: lb
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: lb__pod
+  source: lb
+  target: pod
+  type: network
+  properties:
+    protocol: mtls_mesh
+    encrypted: true
+- id: pod__db
+  source: pod
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_edge
+  name: Edge
+  kind: dmz
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - waf
+  - lb
+- zone_id: z_cl
+  name: Cluster network
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - k8s
+  - pod
+  - db

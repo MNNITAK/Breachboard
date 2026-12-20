@@ -1,0 +1,72 @@
+# Root-cause classes used by the benchmark labels (benchmarks/designs/*/expected.yaml).
+# Engine-independent: a label says WHAT is wrong and WHERE (component ids), never which rule
+# should fire. References are the basis for the class, not for any one label.
+# Part of the frozen benchmark: change only in a separate, explained commit (see README.md).
+version: 1
+classes:
+  exposed-datastore:
+    description: A database or data store is reachable from the Internet without a filtering control in the path.
+    references: [CWE-284, "ATT&CK T1190", "CIS Controls v8 4.4, 12.2"]
+  public-object-storage:
+    description: An object-storage bucket allows anonymous/public reads of non-public data.
+    references: [CWE-732, "ATT&CK T1530", "CIS Controls v8 3.3"]
+  plaintext-transport:
+    description: Sensitive traffic (credentials, personal or business data) crosses a network link unencrypted.
+    references: [CWE-319, "ATT&CK T1040, T1557", "CIS Controls v8 3.10"]
+  exposed-remote-admin:
+    description: A remote administration service (SSH, RDP, Telnet, VNC, management UI/API) is reachable from the Internet.
+    references: [CWE-284, "ATT&CK T1133, T1021", "CIS Controls v8 4.4, 12.2", "CISA AA23-061A (exposed RDP)"]
+  missing-authentication:
+    description: A component that handles non-public data or actions accepts requests without authenticating the caller.
+    references: [CWE-306, "ATT&CK T1190", "OWASP ASVS 4.0.3 V2/V4"]
+  weak-authentication:
+    description: Access that needs strong authentication (Internet-facing, remote or administrative) relies on a single factor password.
+    references: [CWE-308, "ATT&CK T1110, T1078", "CIS Controls v8 6.3, 6.4, 6.5"]
+  default-credentials:
+    description: A component still uses vendor default or hard-coded credentials.
+    references: [CWE-1392, CWE-798, "ATT&CK T1078.001", "CIS Controls v8 4.7"]
+  known-vulnerable-component:
+    description: A reachable component runs software with a known exploitable vulnerability (unpatched or end-of-life).
+    references: [CWE-1395, "ATT&CK T1190", "CIS Controls v8 7.1, 7.4, 7.7", "CISA KEV catalog"]
+  injection:
+    description: An Internet-reachable application passes untrusted input to an interpreter (SQL, OS, template) without validation or parameterisation.
+    references: [CWE-89, CWE-74, "ATT&CK T1190", "OWASP ASVS 4.0.3 V5"]
+  ssrf-metadata-credentials:
+    description: An application can be made to send requests to the cloud instance metadata service (IMDSv1) and expose role credentials.
+    references: [CWE-918, "ATT&CK T1552.005", "AWS EC2 user guide: use IMDSv2"]
+  excessive-privilege:
+    description: An identity, role, workload or service account has far more permissions than its function needs.
+    references: [CWE-250, CWE-269, "ATT&CK T1078.004", "CIS Controls v8 6.8", "NIST SP 800-53 AC-6"]
+  missing-segmentation:
+    description: Systems of different trust levels can reach each other with no filtering control in between, enabling lateral movement.
+    references: [CWE-653, "ATT&CK T1021, T1570", "CIS Controls v8 12.2, 13.4", "NIST SP 800-53 SC-7"]
+  third-party-access:
+    description: A supplier or partner has network access into the environment without restriction to what it needs.
+    references: [CWE-284, "ATT&CK T1199", "CIS Controls v8 6.4, 12.2"]
+  unencrypted-data-at-rest:
+    description: A store holding confidential or restricted data does not encrypt it at rest.
+    references: [CWE-311, "ATT&CK T1005, T1530", "CIS Controls v8 3.11"]
+  missing-security-logging:
+    description: Security-relevant events on important components are not logged or not monitored, so an intrusion would go unnoticed.
+    references: [CWE-778, "ATT&CK T1562", "CIS Controls v8 8.2, 8.11"]
+  missing-backups:
+    description: Important data has no independent backup, so ransomware or deletion is unrecoverable.
+    references: ["ATT&CK T1486, T1485", "CIS Controls v8 11.2, 11.3", "NIST CSF 2.0 PR.DS-11"]
+  dos-exposure:
+    description: An Internet-facing service has no rate limiting, DDoS protection or scaling in its path.
+    references: [CWE-770, "ATT&CK T1498, T1499", "CIS Controls v8 13.10"]
+  secrets-exposure:
+    description: Credentials or keys are stored in plain text in code, configuration files or repositories.
+    references: [CWE-798, CWE-312, "ATT&CK T1552.001", "CIS Controls v8 3.11, 16.1"]
+  supply-chain-integrity:
+    description: Code or artifacts reach production without integrity protection (unsigned, unpinned, or built by a runner with standing production credentials).
+    references: [CWE-494, CWE-829, "ATT&CK T1195.002", "SLSA v1.0 Build L2/L3"]
+  unrestricted-egress:
+    description: Systems holding sensitive data can open arbitrary outbound connections to the Internet, allowing exfiltration.
+    references: ["ATT&CK T1041, T1048", "CIS Controls v8 4.4, 13.4"]
+  privileged-container:
+    description: A container or pod runs privileged or as root with host access, so a compromise escapes to the node.
+    references: [CWE-250, "ATT&CK T1611", "NSA/CISA Kubernetes Hardening Guide v1.2 (2022)"]
+  availability-single-point:
+    description: A critical component has no redundancy, so one failure takes the service down.
+    references: ["ISO/IEC 27001:2022 Annex A 8.14", "NIST SP 800-53 CP-7"]

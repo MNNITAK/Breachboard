@@ -1,0 +1,72 @@
+# How the current rule engine's findings map to benchmark issue classes (benchmarks/issue_classes.yaml).
+# Keyed by rule id only: never by design, node id or node name. `null` means the finding does not
+# describe any defect class, so it can never match a label and counts against precision.
+# Written once, before the baseline run, from each rule's title and description in backend/rules/.
+# Changing it after seeing results is not allowed (see benchmarks/README.md).
+engine: "rules-v0 (backend/rules: owasp_rules.py, stride_rules.py, mitre_attack_mapper.py)"
+owasp:
+  OWASP-A01-001: missing-authentication        # Missing Authentication Gateway
+  OWASP-A01-002: exposed-datastore             # Direct Database Access Without API Gateway
+  OWASP-A01-003: availability-single-point     # Multiple Web Servers Without Load Balancer
+  OWASP-A02-001: plaintext-transport           # Unencrypted Database Connection
+  OWASP-A02-002: plaintext-transport           # HTTP Protocol Usage (Unencrypted)
+  OWASP-A02-003: unencrypted-data-at-rest      # No Encryption Gateway or KMS
+  OWASP-A03-001: exposed-datastore             # Database Exposed Without WAF Protection
+  OWASP-A03-002: injection                     # API Services Without Input Validation
+  OWASP-A04-001: missing-segmentation          # Flat Network Architecture - No Segmentation
+  OWASP-A04-002: availability-single-point     # Single Point of Failure - No Database Redundancy
+  OWASP-A04-003: exposed-remote-admin          # Admin Interfaces Without Firewall Protection
+  OWASP-A05-001: null                          # Low Security Configuration Level (a metadata label, not a defect)
+  OWASP-A05-002: missing-segmentation          # Internal Services Without DMZ Isolation
+  OWASP-A06-001: known-vulnerable-component    # Legacy Component Detected
+  OWASP-A06-002: known-vulnerable-component    # No Patch Management System
+  OWASP-A07-001: weak-authentication           # Authentication Without MFA
+  OWASP-A07-002: weak-authentication           # No Rate Limiting - Brute Force Attack Risk
+  OWASP-A08-001: supply-chain-integrity        # CI/CD Pipeline Without Code Signing
+  OWASP-A08-002: missing-backups               # No Backup System for Data Integrity
+  OWASP-A09-001: missing-security-logging      # No Security Logging or SIEM
+  OWASP-A09-002: missing-security-logging      # No Intrusion Detection System
+  OWASP-A10-001: unrestricted-egress           # External API Calls Without Proxy
+stride:
+  STRIDE-S-001: missing-authentication         # Unauthenticated API Access
+  STRIDE-S-002: missing-authentication         # Unauthenticated Database Connection
+  STRIDE-S-003: plaintext-transport            # Web Server Without HTTPS
+  STRIDE-T-001: plaintext-transport            # Unencrypted Data Flow
+  STRIDE-T-002: null                           # Database Without Integrity Verification
+  STRIDE-R-001: missing-security-logging       # No Audit Logging
+  STRIDE-R-002: missing-security-logging       # No Transaction Audit Trail
+  STRIDE-I-001: exposed-datastore              # Database Exposed to Internet
+  STRIDE-I-002: unencrypted-data-at-rest       # Unencrypted Data at Rest
+  STRIDE-I-003: null                           # Information Leakage via Error Messages
+  STRIDE-D-001: dos-exposure                   # No Rate Limiting
+  STRIDE-D-002: availability-single-point      # Single Point of Failure
+  STRIDE-D-003: dos-exposure                   # Database Resource Exhaustion Risk
+  STRIDE-E-001: excessive-privilege            # Database Admin Privilege Risk
+  STRIDE-E-002: missing-authentication         # Missing Authorization Controls
+  STRIDE-E-003: privileged-container           # Container Running as Root
+mitre:
+  T1021: missing-segmentation        # Remote Services (lateral movement)
+  T1041: unrestricted-egress         # Exfiltration Over C2 Channel
+  T1046: null                        # Network Service Discovery (an attacker step, not a defect)
+  T1048: unrestricted-egress         # Exfiltration Over Alternative Protocol
+  T1059: injection                   # Command and Scripting Interpreter
+  T1068: excessive-privilege         # Exploitation for Privilege Escalation
+  T1070: missing-security-logging    # Indicator Removal
+  T1071: unrestricted-egress         # Application Layer Protocol (C2)
+  T1078: weak-authentication         # Valid Accounts
+  T1078.003: weak-authentication     # Valid Accounts: Local Accounts
+  T1110: weak-authentication         # Brute Force
+  T1119: null                        # Automated Collection
+  T1133: exposed-remote-admin        # External Remote Services
+  T1136: excessive-privilege         # Create Account
+  T1190: known-vulnerable-component  # Exploit Public-Facing Application
+  T1203: known-vulnerable-component  # Exploitation for Client Execution
+  T1486: missing-backups             # Data Encrypted for Impact
+  T1498: dos-exposure                # Network Denial of Service
+  T1505: known-vulnerable-component  # Server Software Component (web shell)
+  T1530: public-object-storage       # Data from Cloud Storage
+  T1550: weak-authentication         # Use Alternate Authentication Material
+  T1557: plaintext-transport         # Adversary-in-the-Middle
+  T1562.001: missing-security-logging  # Impair Defenses: Disable or Modify Tools
+  T1590: null                        # Gather Victim Network Information
+  T1595: null                        # Active Scanning

@@ -1,0 +1,92 @@
+# Benchmark design bad-07-default-creds-cameras. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: IP cameras with default passwords
+  architecture_type: benchmark
+  description: Security cameras keep factory credentials and are reachable from the Internet for remote viewing.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: cam1
+  type: iot_device
+  name: Camera 1
+  properties:
+    basic.device_type: Camera
+    network.internet_access: true
+    security.default_credentials_changed: false
+    security.encryption_enabled: false
+    security.network_isolated: false
+    security.auto_updates: false
+    zone: corporate_network
+    zone_name: Office LAN
+- id: cam2
+  type: iot_device
+  name: Camera 2
+  properties:
+    basic.device_type: Camera
+    network.internet_access: true
+    security.default_credentials_changed: false
+    security.encryption_enabled: false
+    security.network_isolated: false
+    security.auto_updates: false
+    zone: corporate_network
+    zone_name: Office LAN
+- id: nvr
+  type: file_storage
+  name: Video recorder
+  properties:
+    security.public_access: false
+    security.encryption_at_rest: false
+    zone: corporate_network
+    zone_name: Office LAN
+connections:
+- id: inet__cam1
+  source: inet
+  target: cam1
+  type: network
+  properties:
+    protocol: http
+    encrypted: false
+- id: inet__cam2
+  source: inet
+  target: cam2
+  type: network
+  properties:
+    protocol: http
+    encrypted: false
+- id: cam1__nvr
+  source: cam1
+  target: nvr
+  type: network
+  properties:
+    protocol: rtsp
+    encrypted: false
+- id: cam2__nvr
+  source: cam2
+  target: nvr
+  type: network
+  properties:
+    protocol: rtsp
+    encrypted: false
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_lan
+  name: Office LAN
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - cam1
+  - cam2
+  - nvr

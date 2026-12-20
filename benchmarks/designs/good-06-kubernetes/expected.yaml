@@ -1,0 +1,9 @@
+# Labels for good-06-kubernetes. Frozen; see benchmarks/README.md before changing.
+design: good-06-kubernetes
+status: provisional – needs external review
+category: good
+title: Kubernetes service, hardened
+summary: 'Public service on Kubernetes: WAF and TLS load balancer in front, restricted pods with network policies
+  and mesh mTLS, workload identity to a private database.'
+issues: []
+acceptable_extra: []

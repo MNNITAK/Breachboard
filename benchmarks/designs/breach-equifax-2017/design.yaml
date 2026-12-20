@@ -1,0 +1,143 @@
+# Benchmark design breach-equifax-2017. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Equifax 2017 (reconstruction)
+  architecture_type: benchmark
+  description: 'Reconstruction of the 2017 Equifax breach: an unpatched Apache Struts flaw in the Internet-facing
+    ACIS dispute portal, plaintext credentials on a mounted file share, access to 48 unrelated databases, and monitoring
+    blind for months due to an expired certificate.'
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: acis
+  type: web_server
+  name: ACIS dispute portal
+  properties:
+    basic.os: Linux
+    network.exposed_to_internet: true
+    services.application_stack: Java/Tomcat
+    services.ssl_tls_version: TLS 1.2
+    security.patch_level: 30-90 days old
+    security.vulnerability_scanning: false
+    security.waf_enabled: false
+    monitoring.intrusion_detection: false
+    zone: corporate_network
+    zone_name: Legacy environment (unsegmented)
+- id: share
+  type: network_file_share
+  name: Mounted file share
+  properties:
+    basic.protocol: NFS
+    security.share_permissions_least_privilege: false
+    security.export_restricted_to_subnets: false
+    security.encryption_at_rest: false
+    security.access_auditing: false
+    zone: corporate_network
+    zone_name: Legacy environment (unsegmented)
+- id: db1
+  type: database
+  name: Consumer database 1
+  properties:
+    data_classification.contains_pii: true
+    data_classification.data_sensitivity: Restricted
+    security.encryption_at_rest: false
+    security.authentication_method: Password
+    zone: corporate_network
+    zone_name: Legacy environment (unsegmented)
+- id: db2
+  type: database
+  name: Consumer database 2
+  properties:
+    data_classification.contains_pii: true
+    data_classification.data_sensitivity: Restricted
+    security.encryption_at_rest: false
+    security.authentication_method: Password
+    zone: corporate_network
+    zone_name: Legacy environment (unsegmented)
+- id: db3
+  type: database
+  name: Consumer database 3
+  properties:
+    data_classification.contains_pii: true
+    data_classification.data_sensitivity: Restricted
+    security.encryption_at_rest: false
+    security.authentication_method: Password
+    zone: corporate_network
+    zone_name: Legacy environment (unsegmented)
+- id: ids
+  type: ids_ips
+  name: Traffic inspection device
+  properties:
+    basic.mode: Passive monitoring
+    configuration.signature_updates: false
+    configuration.log_destination: Local
+    zone: corporate_network
+    zone_name: Legacy environment (unsegmented)
+connections:
+- id: inet__acis
+  source: inet
+  target: acis
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: acis__share
+  source: acis
+  target: share
+  type: network
+  properties:
+    protocol: nfs_v3
+    encrypted: false
+- id: acis__db1
+  source: acis
+  target: db1
+  type: network
+  properties:
+    protocol: oracle_tns
+    encrypted: false
+- id: acis__db2
+  source: acis
+  target: db2
+  type: network
+  properties:
+    protocol: oracle_tns
+    encrypted: false
+- id: acis__db3
+  source: acis
+  target: db3
+  type: network
+  properties:
+    protocol: oracle_tns
+    encrypted: false
+- id: acis__ids
+  source: acis
+  target: ids
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_legacy
+  name: Legacy environment (unsegmented)
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - acis
+  - share
+  - db1
+  - db2
+  - db3
+  - ids

@@ -1,0 +1,84 @@
+# Benchmark design bad-04-plaintext-login. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Login over plain HTTP
+  architecture_type: benchmark
+  description: Customers sign in on a page served over HTTP; the load balancer forwards plaintext to the app.
+nodes:
+- id: user
+  type: web_browser
+  name: Customer browser
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: lb
+  type: load_balancer
+  name: Load balancer
+  properties:
+    security.ssl_termination: false
+    zone: dmz
+    zone_name: DMZ
+- id: web
+  type: web_server
+  name: Login site
+  properties:
+    network.exposed_to_internet: true
+    services.ssl_tls_version: None
+    security.waf_enabled: true
+    security.patch_level: Current
+    authentication.password_policy: Strong
+    monitoring.logging_enabled: true
+    monitoring.log_destination: SIEM
+    zone: dmz
+    zone_name: DMZ
+- id: auth
+  type: authentication_service
+  name: Auth service
+  properties:
+    authentication.mfa_enabled: true
+    security.rate_limiting: true
+    security.brute_force_protection: true
+    security.encryption_in_transit: false
+    zone: dmz
+    zone_name: DMZ
+connections:
+- id: user__lb
+  source: user
+  target: lb
+  type: network
+  properties:
+    protocol: http
+    encrypted: false
+    carries: credentials
+- id: lb__web
+  source: lb
+  target: web
+  type: network
+  properties:
+    protocol: http
+    encrypted: false
+- id: web__auth
+  source: web
+  target: auth
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - user
+- zone_id: z_dmz
+  name: DMZ
+  kind: dmz
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - lb
+  - web
+  - auth

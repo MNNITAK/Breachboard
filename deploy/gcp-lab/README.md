@@ -100,7 +100,8 @@ Install or update it (from the Mac, after `create-vm.sh`):
 
 ```bash
 umask 077; printf 'LAB_SHARED_SECRET=%s\n' "$(openssl rand -hex 32)" > lab-api.env   # new secret
-COPYFILE_DISABLE=1 tar --no-xattrs -czf lab-api.tar.gz --exclude __pycache__ --exclude 'test_*.py' docker-orchestrator
+COPYFILE_DISABLE=1 tar --no-xattrs -czf lab-api.tar.gz --exclude __pycache__ --exclude 'test_*.py' \
+  docker-orchestrator docker-components/attacker deploy/gcp-lab/lab-firewall.sh lab/tests
 gcloud compute scp --zone us-central1-a --tunnel-through-iap lab-api.tar.gz lab-api.env \
   deploy/gcp-lab/setup-lab-api.sh insightx-lab:/tmp/
 gcloud compute ssh insightx-lab --zone us-central1-a --tunnel-through-iap \
@@ -109,13 +110,22 @@ gcloud compute ssh insightx-lab --zone us-central1-a --tunnel-through-iap \
 ```
 
 Safety:
-- Only `/health` is open. Every other endpoint needs `X-Lab-Key`; without a configured secret the API
-  refuses everything. The web app adds the key server-side for signed-in users only.
+- Only `/health` is open. Every other endpoint needs a 60-second, single-use token signed with
+  `LAB_SHARED_SECRET` (`X-Gateway-Token`, `docker-orchestrator/gateway_token.py`); without a configured secret the API
+  refuses everything. The web app signs requests server-side, for signed-in users only.
 - Lab containers publish **no** host ports (`LAB_PUBLISH_PORTS=false`); they are reachable only on
   their own Docker network. Only Caddy listens publicly.
 - One environment at a time (1 GB VM), owned by one user, removed after 15 minutes
   (`LAB_ENV_TTL_SECONDS`). At most one container per type: firewall, web server, database, workstation.
-- Each lab network is **internal**: the vulnerable containers have no route to the internet or the VM.
+- Each lab network is **internal** and sits on a /24 of `10.213.0.0/20`. The host firewall
+  (`lab-firewall.sh`, installed as `breachboard-lab-firewall`) drops all traffic from that range to the VM
+  itself (`INPUT`) and all forwarded traffic except within one lab's /24 (`DOCKER-USER`). Internal networks
+  alone did **not** stop containers reaching the VM's SSH and Caddy ports (audit E, 20 Dec 2026). The rules are
+  applied at boot, when Docker restarts and before the Lab API starts, and checked every minute; the Lab API
+  refuses to start a lab unless the last check passed. Verify with `sudo bash lab/tests/containment_test.sh`.
+- Lab databases keep their files on tmpfs, and containers are removed with their volumes. A separate
+  reaper (`breachboard-lab-reaper.timer`, every 5 minutes) removes labelled lab resources older than 20
+  minutes even if the Lab API has crashed.
 - Attacks are **real**. Each one runs in a throwaway `insightx/attacker` container
   (`docker-components/attacker/lab_attacks.py`) attached only to that lab's network: no capabilities,
   read-only filesystem, 160 MB memory, 64 processes, removed afterwards. It contacts only the lab's own

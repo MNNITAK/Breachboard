@@ -1,0 +1,29 @@
+# Labels for bad-03-rdp-exposed. Frozen; see benchmarks/README.md before changing.
+design: bad-03-rdp-exposed
+status: provisional – needs external review
+category: bad
+title: Windows server with RDP open to the Internet
+summary: A Windows file server has a public IP and a security group that allows RDP from anywhere; password login,
+  no MFA.
+issues:
+- id: rdp-open
+  class: exposed-remote-admin
+  severity: critical
+  components:
+  - vm
+  - sg
+  reason: RDP (3389) is reachable from 0.0.0.0/0 on a server with a public IP. Exposed RDP is a leading ransomware
+    entry point.
+  sources:
+  - ATT&CK T1133, T1021.001
+  - CIS Critical Security Controls v8 4.4, 12.2
+- id: rdp-password
+  class: weak-authentication
+  severity: high
+  components:
+  - vm
+  reason: Remote access uses passwords without MFA.
+  sources:
+  - CWE-308
+  - CIS Critical Security Controls v8 6.4
+acceptable_extra: []

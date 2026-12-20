@@ -289,7 +289,7 @@ AttackSimulationSchema.statics.generateSimulationId = function(attackId, archite
 
 // Pre-save middleware
 // Runs before validation, because simulation_id is required
-AttackSimulationSchema.pre('validate', function(next) {
+AttackSimulationSchema.pre('validate', function() {  // mongoose 9: no next() callback; synchronous hook
   this.updated_at = new Date();
   
   // Auto-generate simulation_id if not provided
@@ -299,8 +299,6 @@ AttackSimulationSchema.pre('validate', function(next) {
       this.original_architecture.id
     );
   }
-  
-  next();
 });
 
 // Reuse the compiled model across dev hot reloads instead of redefining it

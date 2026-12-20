@@ -9,7 +9,6 @@ Run:  python backend/api/security_agent_rulebased.py
   or: uvicorn security_agent_rulebased:app --app-dir backend/api --port 8000
 """
 
-import hmac
 import logging
 import os
 import sys
@@ -37,6 +36,8 @@ from attack_simulator import RuleBasedAttackSimulator
 from taxonomy import default_zone, zone_trust
 from config import settings
 from ratelimit import RateLimiter as _RateLimiter
+import gateway_token
+import shared_store
 from enhanced_vm_attack_engine import EnhancedVMAttackEngine
 from hardening import (
     control_label,
@@ -74,24 +75,35 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Request-ID", "X-Backend-Key", "X-User-Id"],
+    allow_headers=["Content-Type", "X-Request-ID", gateway_token.TOKEN_HEADER, "X-User-Id"],
     expose_headers=["X-Request-ID"],
 )
 
 
 # ==================== Middleware ====================
 
-rate_limiter = _RateLimiter(settings.rate_limit_per_minute)
+# Counters and nonces live in a store shared by every instance (Upstash Redis when configured).
+store = shared_store.default_store()
+rate_limiter = _RateLimiter(settings.rate_limit_per_minute, store=store, prefix="rl")
 
 # Endpoints that stay open when BACKEND_SHARED_SECRET is set: liveness probes only.
 _OPEN_PATHS = frozenset({"/", "/health", "/ready"})
 
 
-def _gateway_verified(request: Request) -> bool:
-    """True when the request carries the configured shared secret."""
-    secret = settings.backend_shared_secret
-    supplied = request.headers.get("X-Backend-Key", "")
-    return bool(secret) and hmac.compare_digest(supplied.encode(), secret.encode())
+async def _gateway_verified(request: Request):
+    """(ok, reason): the request carries a valid, unused signed token from the web app (gateway_token.py).
+    The static X-Backend-Key header is not accepted any more."""
+    path = request.url.path + ("?" + request.url.query if request.url.query else "")
+    body = await request.body()
+    return gateway_token.verify(
+        settings.backend_shared_secret,
+        request.headers.get(gateway_token.TOKEN_HEADER, ""),
+        request.method,
+        path,
+        request.headers.get("X-User-Id", ""),
+        body,
+        lambda nonce, ttl: not store.add_once("nonce:" + nonce, ttl),
+    )
 
 
 def _client_key(request: Request, verified: bool) -> str:
@@ -115,23 +127,34 @@ async def request_context(request: Request, call_next):
     request.state.request_id = request_id
     started = time.perf_counter()
 
-    verified = _gateway_verified(request)
-    if (
-        settings.backend_shared_secret
-        and not verified
-        and request.method != "OPTIONS"
-        and request.url.path not in _OPEN_PATHS
-    ):
-        return _error(401, "unauthorized", "Sign in to use this API", request_id)
-    request.state.client_key = _client_key(request, verified)
-
     if request.method == "POST":
         length = request.headers.get("content-length")
         if length and length.isdigit() and int(length) > settings.max_body_bytes:
             return _error(413, "payload_too_large", "Request body is too large", request_id)
-        if not rate_limiter.allow(request.state.client_key):
+
+    verified = False
+    gated = bool(settings.backend_shared_secret) and request.method != "OPTIONS" and request.url.path not in _OPEN_PATHS
+    if gated:
+        try:
+            verified, reason = await _gateway_verified(request)
+        except shared_store.StoreError:
+            logger.exception("shared store unavailable while checking a gateway token [%s]", request_id)
+            return _error(503, "unavailable", "Temporarily unavailable, try again shortly", request_id)
+        if not verified:
+            logger.warning("refused %s %s: %s [%s]", request.method, request.url.path, reason, request_id)
+            message = "Replayed request refused" if reason == "replayed token" else "Sign in to use this API"
+            return _error(401, "unauthorized", message, request_id)
+    request.state.client_key = _client_key(request, verified)
+
+    if request.method == "POST":
+        try:
+            allowed, retry_after = rate_limiter.check(request.state.client_key)
+        except shared_store.StoreError:
+            logger.exception("rate-limit store unavailable [%s]", request_id)
+            return _error(503, "unavailable", "Temporarily unavailable, try again shortly", request_id)
+        if not allowed:
             response = _error(429, "rate_limited", "Too many requests, slow down", request_id)
-            response.headers["Retry-After"] = "60"
+            response.headers["Retry-After"] = str(retry_after)
             return response
 
     response = await call_next(request)
@@ -492,7 +515,9 @@ def readiness_check():
         "network_zones": [],
     }
     scanner.scan_architecture(probe)
-    return {"status": "ready", "attacks_modelled": len(attack_simulator.attack_catalog)}
+    # Honest about where rate limits and nonces are kept: "memory" means per instance only.
+    return {"status": "ready", "attacks_modelled": len(attack_simulator.attack_catalog),
+            "shared_store": store.describe()}
 
 
 # ==================== Analysis ====================
