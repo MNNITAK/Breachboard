@@ -11,7 +11,7 @@ professionals. Numbers from this benchmark are only as good as these labels.
 
 | | |
 |---|---|
-| Freeze commit | `e93bddf` (20 Dec 2026, "Benchmark labels, frozen (Phase 2)") |
+| Freeze commit | `661c7ba` (20 Dec 2026, "Benchmark labels, frozen (Phase 2)"; was `e93bddf` before the author rewrite below) |
 | Label hash | `6fe6ac98cd35e510ea18a8ae53388221828f51196b324cb4bd52b5e6bceefd92` (`labels.lock`) |
 | Adapter for the current engine | `adapters/engine-v0.yaml` (same commit) |
 
@@ -27,6 +27,14 @@ in the summary.
   in the table above. Results before and after the change can't be compared directly.
 - A new engine version may get a new adapter file, written and committed **before** its first run.
   Better still, the engine reports an `issue_class` for each finding itself, and the adapter is not needed.
+
+### Commit hashes rewritten on 20 Dec 2026
+
+Before anything was pushed, the author email on the Phase 1 and 2 commits was corrected (Vercel refuses
+deployments from unknown commit authors). File contents did not change (`git diff` between old and new
+tips is empty), and the label hash above is a content hash, so it is unaffected. Old → new:
+`e93bddf` → `661c7ba` (labels), `4febf45` → `4315be9` (runner), `f1cff06` → `2ae5918` (adapter fix; the
+baseline in `results/2026-12-20-f1cff06.*` was run on this commit), `c32a245` → `f009343` (baseline).
 
 ## Layout
 
