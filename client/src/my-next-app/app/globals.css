@@ -130,3 +130,13 @@ body {
 .react-flow__node-zone .zone-header { cursor: grab; }
 .react-flow__node-zone.dragging .zone-header { cursor: grabbing; }
 .zone-resize-handle { width: 9px !important; height: 9px !important; border-radius: 3px; border: 1.5px solid var(--color-canvas) !important; }
+
+/* ---------- Landing page ---------- */
+/* Dashed connections in the hero illustration drift slowly, like traffic. */
+@keyframes landing-flow {
+  to { stroke-dashoffset: -20; }
+}
+.landing-flow { animation: landing-flow 1.6s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .landing-flow { animation: none; }
+}
