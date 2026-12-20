@@ -78,3 +78,16 @@ def test_every_label_is_well_formed():
             assert i["severity"] in run.LEVELS and i["reason"], (d["id"], i)
     cats = [d["expected"]["category"] for d in designs]
     assert cats.count("good") >= 8 and cats.count("bad") >= 10 and cats.count("breach") >= 4
+
+
+def test_adapter_parses_and_covers_every_engine_rule():
+    import re
+    import yaml
+    adapter = yaml.safe_load((run.HERE / "adapters" / "engine-v0.yaml").read_text())
+    rules = run.REPO / "backend" / "rules"
+    owasp = set(re.findall(r'rule_id="(OWASP-A\d\d-\d{3})"', (rules / "owasp_rules.py").read_text()))
+    stride = set(re.findall(r'threat_id=f?"(STRIDE-[A-Z]-\d{3})', (rules / "stride_rules.py").read_text()))
+    mitre = set(re.findall(r'"(T\d{4}(?:\.\d{3})?)"', (rules / "mitre_attack_mapper.py").read_text()))
+    assert owasp <= set(adapter["owasp"]), owasp - set(adapter["owasp"])
+    assert stride <= set(adapter["stride"]), stride - set(adapter["stride"])
+    assert mitre <= set(adapter["mitre"]), mitre - set(adapter["mitre"])

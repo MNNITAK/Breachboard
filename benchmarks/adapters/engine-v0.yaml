@@ -3,7 +3,7 @@
 # describe any defect class, so it can never match a label and counts against precision.
 # Written once, before the baseline run, from each rule's title and description in backend/rules/.
 # Changing it after seeing results is not allowed (see benchmarks/README.md).
-engine: rules-v0 (backend/rules: owasp_rules.py, stride_rules.py, mitre_attack_mapper.py)
+engine: "rules-v0 (backend/rules: owasp_rules.py, stride_rules.py, mitre_attack_mapper.py)"
 owasp:
   OWASP-A01-001: missing-authentication        # Missing Authentication Gateway
   OWASP-A01-002: exposed-datastore             # Direct Database Access Without API Gateway
