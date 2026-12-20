@@ -100,7 +100,6 @@ function CanvasMock() {
         </span>
         <span className="flex items-center gap-2 text-ink-3">
           <span>5 components · 4 connections</span>
-          <span className="rounded border border-hair bg-white px-1.5 py-px">100%</span>
         </span>
       </div>
 
