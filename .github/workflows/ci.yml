@@ -22,8 +22,8 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -39,8 +39,8 @@ jobs:
     # checks are lab/tests/containment_test.sh and lab/tests/lifecycle_test.sh.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"   # the lab VM runs Debian 12's Python 3.11
       - run: pip install -r docker-orchestrator/requirements.txt "httpx>=0.27,<1" "pytest>=8,<9"
@@ -58,11 +58,11 @@ jobs:
     # backend/requirements-llm.txt is not deployed and is not audited here: see docs/remediation-status.md.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: npm audit (production dependencies, high and critical)
@@ -82,8 +82,8 @@ jobs:
       run:
         working-directory: client/src/my-next-app
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -100,8 +100,8 @@ jobs:
       run:
         working-directory: backend-auth
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -115,7 +115,7 @@ jobs:
     # The full history is scanned by secrets-history.yml (expected to fail until history is cleaned).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Install gitleaks (pinned, checksum verified)
@@ -141,7 +141,7 @@ jobs:
   secrets-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Fail if a credential-shaped string is committed
         run: |
           if git grep -nIE "gsk_[A-Za-z0-9]{40,}|ghp_[A-Za-z0-9]{36}|mongodb\+srv://[^:<\"' ]+:[^@<\"' ]+@" -- . ':!repo_check/main.py' ':!.github/workflows/ci.yml'; then
