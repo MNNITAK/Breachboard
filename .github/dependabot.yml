@@ -1,30 +1,66 @@
-# Weekly dependency updates (remediation 1.3). CI's dependency-audit job blocks merges with
-# known high/critical advisories; these PRs keep that job green.
+# Dependency updates (remediation 1.3). CI's dependency-audit job blocks merges with known
+# high/critical advisories; these PRs keep that job green.
+#
+# Updates are grouped: one pull request per folder per month instead of one per package.
+# Security updates are not delayed by the schedule; Dependabot raises them as soon as an
+# advisory is published, grouped the same way.
 version: 2
+
 updates:
   - package-ecosystem: npm
     directory: /client/src/my-next-app
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 5
-  - package-ecosystem: npm
-    directory: /backend-auth
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 5
-  - package-ecosystem: npm
-    directory: /frontend-auth
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 3
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      web-app:
+        applies-to: version-updates
+        patterns: ["*"]
+      web-app-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
   - package-ecosystem: pip
     directory: /backend
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 5
-  - package-ecosystem: pip
-    directory: /docker-orchestrator
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 3
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      api:
+        applies-to: version-updates
+        patterns: ["*"]
+      api-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
+    groups:
+      actions:
+        patterns: ["*"]
+
   - package-ecosystem: docker
     directory: /backend
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
+
+  # Side projects that the app does not use (see docs/DEVELOPMENT.md): one grouped PR each.
+  - package-ecosystem: npm
+    directory: /backend-auth
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups:
+      backend-auth:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /frontend-auth
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups:
+      frontend-auth:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /docker-orchestrator
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups:
+      docker-orchestrator:
+        patterns: ["*"]
