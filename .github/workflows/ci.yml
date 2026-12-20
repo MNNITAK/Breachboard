@@ -31,6 +31,22 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest
 
+  lab:
+    # Lab API, containment gate, cleanup and attacker unit tests (no Docker needed). The real-VM
+    # checks are lab/tests/containment_test.sh and lab/tests/lifecycle_test.sh.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # the lab VM runs Debian 12's Python 3.11
+      - run: pip install "fastapi>=0.100,<1" "httpx>=0.27,<1" "pytest>=8,<9" pyyaml
+      - run: python -m pytest -q test_lab_api.py test_lab_containment.py
+        working-directory: docker-orchestrator
+      - run: python -m pytest -q
+        working-directory: docker-components/attacker
+      - run: bash -n lab/tests/*.sh deploy/gcp-lab/*.sh
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
