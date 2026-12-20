@@ -46,54 +46,55 @@ const FINDINGS: { sev: Sev; id: string; title: string }[] = [
 ];
 
 function CanvasSvg() {
+  // Drawn close to the size it is shown at (the canvas column is ~430-560px wide), so the
+  // text renders at 11-13px instead of being scaled down to ~7px.
   const box = (x: number, y: number, w: number, title: string, sub: string, dot: string, selected = false) => (
     <g>
-      <rect x={x} y={y} width={w} height={40} rx={7} fill="#fff" stroke={selected ? '#6d28d9' : '#d4d4d4'} strokeWidth={selected ? 1.5 : 1} />
-      <rect x={x + 8} y={y + 11} width={18} height={18} rx={4} fill={dot} fillOpacity={0.14} />
-      <circle cx={x + 17} cy={y + 20} r={3.5} fill={dot} />
-      <text x={x + 33} y={y + 18} fontSize={11} fontWeight={600} fill="#171717">{title}</text>
-      <text x={x + 33} y={y + 31} fontSize={9.5} fill="#6b6b6b">{sub}</text>
+      <rect x={x} y={y} width={w} height={42} rx={7} fill="#fff" stroke={selected ? '#6d28d9' : '#d4d4d4'} strokeWidth={selected ? 1.5 : 1} />
+      <rect x={x + 8} y={y + 13} width={16} height={16} rx={4} fill={dot} fillOpacity={0.14} />
+      <circle cx={x + 16} cy={y + 21} r={3.5} fill={dot} />
+      <text x={x + 31} y={y + 19} fontSize={13} fontWeight={600} fill="#171717">{title}</text>
+      <text x={x + 31} y={y + 33} fontSize={11} fill="#6b6b6b">{sub}</text>
     </g>
   );
   const zone = (x: number, y: number, w: number, h: number, label: string, color: string, fill: string) => (
     <g>
-      <rect x={x} y={y} width={w} height={h} rx={8} fill={fill} stroke={color} strokeDasharray="4 3" />
-      <rect x={x + 8} y={y + 7} width={label.length * 5.6 + 16} height={16} rx={4} fill={color} fillOpacity={0.12} />
-      <text x={x + 16} y={y + 18} fontSize={9.5} fontWeight={600} fill={color}>{label}</text>
+      <rect x={x} y={y} width={w} height={h} rx={8} fill={fill} stroke={color} strokeOpacity={0.55} strokeDasharray="4 3" />
+      <text x={x + 10} y={y + 18} fontSize={11} fontWeight={600} fill={color}>{label}</text>
     </g>
   );
   const label = (x: number, y: number, text: string, bad = false) => (
     <g>
-      <rect x={x - text.length * 2.9 - 5} y={y - 9} width={text.length * 5.8 + 10} height={14} rx={3} fill={bad ? '#fef2f2' : '#fff'} stroke={bad ? '#fca5a5' : '#e5e5e5'} />
-      <text x={x} y={y + 1} fontSize={9} textAnchor="middle" fill={bad ? '#b91c1c' : '#525252'} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{text}</text>
+      <rect x={x - text.length * 3.05 - 6} y={y - 9} width={text.length * 6.1 + 12} height={17} rx={4} fill={bad ? '#fef2f2' : '#fff'} stroke={bad ? '#fca5a5' : '#e5e5e5'} />
+      <text x={x} y={y + 3.5} fontSize={10} textAnchor="middle" fill={bad ? '#b91c1c' : '#525252'} style={{ fontFamily: 'var(--font-mono)' }}>{text}</text>
     </g>
   );
   return (
-    <svg viewBox="0 0 560 360" className="block h-auto w-full" role="img" aria-labelledby="canvas-title" fontFamily="inherit">
+    <svg viewBox="0 0 470 316" className="mx-auto block h-auto w-full max-w-[540px]" role="img" aria-labelledby="canvas-title">
       <title id="canvas-title">
         Example design: a browser on the Internet reaches a WAF and a web server in a DMZ, which call an orders API and a MySQL
         database in a private subnet. The web server to database connection uses plaintext MySQL and is selected.
       </title>
-      {zone(14, 30, 120, 300, 'Internet', '#b45309', '#fffbeb')}
-      {zone(156, 30, 170, 300, 'DMZ', '#0f766e', '#f0fdfa')}
-      {zone(348, 30, 198, 300, 'Private subnet', '#1d4ed8', '#eff6ff')}
+      {zone(8, 20, 110, 284, 'Internet', '#b45309', '#fffbeb')}
+      {zone(130, 20, 150, 284, 'DMZ', '#0f766e', '#f0fdfa')}
+      {zone(292, 20, 170, 284, 'Private subnet', '#1d4ed8', '#eff6ff')}
       <g fill="none" strokeWidth={1.25}>
-        <path d="M120,190 C140,190 150,110 172,110" stroke="#a3a3a3" />
-        <path d="M241,130 L241,212" stroke="#a3a3a3" />
-        <path d="M310,232 C330,232 340,110 366,110" stroke="#a3a3a3" />
-        <path d="M310,240 C335,240 340,262 366,262" stroke="#dc2626" strokeWidth={1.75} strokeDasharray="4 3" />
+        <path d="M116,181 C128,181 128,101 140,101" stroke="#a3a3a3" />
+        <path d="M205,122 L205,200" stroke="#a3a3a3" />
+        <path d="M270,214 C286,214 286,101 302,101" stroke="#a3a3a3" />
+        <path d="M270,228 C286,228 286,251 302,251" stroke="#dc2626" strokeWidth={1.75} strokeDasharray="4 3" />
       </g>
-      {box(26, 170, 94, 'Browser', 'Web browser', '#0284c7')}
-      {box(172, 90, 138, 'WAF', 'Web application firewall', '#db2777')}
-      {box(172, 212, 138, 'Web server', 'Compute', '#7c3aed')}
-      {box(366, 90, 166, 'Orders API', 'Kubernetes pod', '#7c3aed')}
-      {box(366, 242, 166, 'Customer DB', 'Relational database (SQL)', '#059669', true)}
-      {label(150, 160, 'HTTPS')}
-      {label(241, 172, 'HTTPS')}
-      {label(338, 160, 'mTLS')}
-      {label(338, 290, 'MySQL (plaintext)', true)}
-      <circle cx={338} cy={251} r={7} fill="#dc2626" />
-      <text x={338} y={254.5} fontSize={9} fontWeight={700} textAnchor="middle" fill="#fff">!</text>
+      {box(14, 160, 102, 'Browser', 'Web browser', '#0284c7')}
+      {box(140, 80, 130, 'WAF', 'Web app firewall', '#db2777')}
+      {box(140, 200, 130, 'Web server', 'Compute', '#7c3aed')}
+      {box(302, 80, 150, 'Orders API', 'Kubernetes pod', '#7c3aed')}
+      {box(302, 230, 150, 'Customer DB', 'Relational DB (SQL)', '#059669', true)}
+      {label(128, 141, 'HTTPS')}
+      {label(205, 161, 'HTTPS')}
+      {label(286, 157, 'mTLS')}
+      {label(300, 288, 'MySQL (plaintext)', true)}
+      <circle cx={286} cy={240} r={7} fill="#dc2626" />
+      <text x={286} y={244} fontSize={10} fontWeight={700} textAnchor="middle" fill="#fff">!</text>
     </svg>
   );
 }

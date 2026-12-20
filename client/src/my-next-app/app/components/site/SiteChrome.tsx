@@ -4,7 +4,7 @@
  */
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { inter } from '../../fonts';
+import { inter, mono } from '../../fonts';
 
 export const VALIDATION_NOTICE = 'Design-stage security analysis tool; results under independent validation.';
 
@@ -80,7 +80,7 @@ export function SiteFooter() {
 /** Scrolls on its own: the root layout's body is fixed to the viewport for the builder. */
 export function SiteFrame({ children, sectionLinks = false }: { children: ReactNode; sectionLinks?: boolean }) {
   return (
-    <div className={`site-light h-screen overflow-y-auto scroll-smooth antialiased ${inter.className}`}>
+    <div className={`site-light h-screen overflow-y-auto scroll-smooth antialiased ${inter.className} ${mono.variable}`}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-50 focus:rounded-md focus:bg-ink focus:px-3 focus:py-2 focus:text-sm focus:text-white"

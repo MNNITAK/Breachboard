@@ -142,6 +142,7 @@ body {
 
 /* ---------- Public pages (light theme) ---------- */
 .site-light {
+  --font-mono: var(--font-code), ui-monospace, SFMono-Regular, Menlo, monospace;
   color-scheme: light;
   background: var(--color-paper);
   color: var(--color-ink);
