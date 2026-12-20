@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 import llm
 from component_types import COMPONENT_TYPES
 from config import settings
+import shared_store
 from ratelimit import RateLimiter
 
 logger = logging.getLogger("insightx.ai")
@@ -31,7 +32,7 @@ MAX_GENERATED_NODES = 30
 MAX_HISTORY_TURNS = 6
 RULE_ID_RE = re.compile(r"\b(OWASP-A\d{2}-\d{3}|STRIDE-[A-Z]-\d{3,4}|T\d{4}(?:\.\d{3})?)\b")
 
-ai_rate_limiter = RateLimiter(settings.ai_rate_limit_per_minute)
+ai_rate_limiter = RateLimiter(settings.ai_rate_limit_per_minute, store=shared_store.default_store(), prefix="rl-ai")
 
 
 class ChatTurn(BaseModel):
@@ -247,8 +248,14 @@ def build_router(
         if not settings.ai_enabled:
             raise HTTPException(status_code=503, detail=str(llm.LLMNotConfigured()))
         client = getattr(request.state, "client_key", None) or (request.client.host if request.client else "unknown")
-        if not ai_rate_limiter.allow(client):
-            raise HTTPException(status_code=429, detail="Too many AI requests. Wait a minute and try again.")
+        try:
+            allowed, retry_after = ai_rate_limiter.check(client)
+        except shared_store.StoreError:
+            logger.exception("AI rate-limit store unavailable")
+            raise HTTPException(status_code=503, detail="Rate limiting is unavailable; try again shortly.")
+        if not allowed:
+            raise HTTPException(status_code=429, detail="Too many AI requests. Wait a minute and try again.",
+                                headers={"Retry-After": str(retry_after)})
 
     def call(fn: Callable[[], Any]) -> Any:
         try:
