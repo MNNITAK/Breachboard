@@ -1,5 +1,5 @@
 """
-Azure OpenAI chat client for the optional AI features.
+Chat client for the optional AI features (Groq or Azure OpenAI).
 
 A thin wrapper over the REST API (no SDK): one function, explicit timeout,
 bounded retries with backoff, a daily call budget, and token accounting.
@@ -38,8 +38,8 @@ class LLMError(Exception):
 class LLMNotConfigured(LLMError):
     def __init__(self):
         super().__init__(
-            "AI features are not configured. Set AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY and "
-            "AZURE_OPENAI_DEPLOYMENT (see backend/.env).",
+            "AI features are not configured. Set GROQ_API_KEY, or AZURE_OPENAI_ENDPOINT, "
+            "AZURE_OPENAI_API_KEY and AZURE_OPENAI_DEPLOYMENT (see backend/.env).",
             status=503,
         )
 
@@ -154,6 +154,34 @@ def _sleep_before_retry(attempt: int, retry_after: Optional[str]) -> None:
     time.sleep(delay)
 
 
+def _request_target() -> "tuple[str, Dict[str, str], Dict[str, str]]":
+    """URL, query parameters and headers for the configured provider."""
+    if settings.ai_provider == "groq":
+        return (
+            f"{settings.groq_base_url}/chat/completions",
+            {},
+            {"Authorization": f"Bearer {settings.groq_api_key}", "Content-Type": "application/json"},
+        )
+    return (
+        f"{settings.azure_endpoint}/openai/deployments/{settings.azure_deployment}/chat/completions",
+        {"api-version": settings.azure_api_version},
+        {"api-key": settings.azure_api_key, "Content-Type": "application/json"},
+    )
+
+
+def _credentials_hint() -> str:
+    if settings.ai_provider == "groq":
+        return "The AI provider rejected the credentials. Check GROQ_API_KEY."
+    return "The AI provider rejected the credentials. Check AZURE_OPENAI_API_KEY and the endpoint."
+
+
+def _not_found_hint() -> str:
+    if settings.ai_provider == "groq":
+        return "The AI model was not found. Check GROQ_MODEL."
+    return ("The AI deployment was not found. Check AZURE_OPENAI_DEPLOYMENT (the deployment name, not the "
+            "model name), the endpoint and AZURE_OPENAI_API_VERSION.")
+
+
 def chat(
     messages: List[Dict[str, str]],
     *,
@@ -170,9 +198,11 @@ def chat(
 
     budget.reserve()
 
-    url = f"{settings.azure_endpoint}/openai/deployments/{settings.azure_deployment}/chat/completions"
+    url, params, headers = _request_target()
     limit = max_tokens or settings.ai_max_output_tokens
     payload: Dict[str, Any] = {"messages": messages, _dialect["token_param"]: limit}
+    if settings.ai_provider == "groq":
+        payload["model"] = settings.groq_model
     if _dialect["temperature"]:
         payload["temperature"] = temperature
     if json_mode:
@@ -186,8 +216,8 @@ def chat(
             try:
                 response = client.post(
                     url,
-                    params={"api-version": settings.azure_api_version},
-                    headers={"api-key": settings.azure_api_key, "Content-Type": "application/json"},
+                    params=params,
+                    headers=headers,
                     json=payload,
                 )
             except httpx.TimeoutException:
@@ -211,11 +241,9 @@ def chat(
             logger.warning("LLM HTTP %s (attempt %d/%d): %s", response.status_code, attempt + 1, MAX_ATTEMPTS, detail)
 
             if response.status_code in (401, 403):
-                raise LLMError("The AI provider rejected the credentials. Check AZURE_OPENAI_API_KEY and the endpoint.", 502)
+                raise LLMError(_credentials_hint(), 502)
             if response.status_code == 404:
-                raise LLMError(
-                    "The AI deployment was not found. Check AZURE_OPENAI_DEPLOYMENT (the deployment name, not the "
-                    "model name), the endpoint and AZURE_OPENAI_API_VERSION.", 502)
+                raise LLMError(_not_found_hint(), 502)
             if response.status_code == 400 and _adapt_to_model(response, payload):
                 # The deployment's model wants a different parameter; resend once in its dialect.
                 continue

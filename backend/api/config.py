@@ -67,7 +67,15 @@ class Settings:
     # Per-client rate limit (requests per minute); 0 disables it.
     rate_limit_per_minute: int = field(default_factory=lambda: _int("RATE_LIMIT_PER_MINUTE", 120))
 
-    # ---- Optional AI features (Azure OpenAI). All four values are needed to enable them. ----
+    # ---- Optional AI features: Groq or Azure OpenAI. ----
+    # AI_PROVIDER picks one explicitly ("groq" or "azure"); otherwise Groq is used when
+    # GROQ_API_KEY is set, else Azure when its endpoint, key and deployment are set.
+    ai_provider_setting: str = field(default_factory=lambda: os.environ.get("AI_PROVIDER", "").strip().lower())
+    groq_api_key: str = field(default_factory=lambda: os.environ.get("GROQ_API_KEY", "").strip(), repr=False)
+    groq_model: str = field(default_factory=lambda: os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b").strip())
+    groq_base_url: str = field(
+        default_factory=lambda: os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip().rstrip("/")
+    )
     azure_endpoint: str = field(default_factory=lambda: os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip().rstrip("/"))
     azure_api_key: str = field(default_factory=lambda: os.environ.get("AZURE_OPENAI_API_KEY", "").strip(), repr=False)
     azure_deployment: str = field(default_factory=lambda: os.environ.get("AZURE_OPENAI_DEPLOYMENT", "").strip())
@@ -89,8 +97,31 @@ class Settings:
     )
 
     @property
-    def ai_enabled(self) -> bool:
+    def _groq_ready(self) -> bool:
+        return bool(self.groq_api_key and self.groq_model)
+
+    @property
+    def _azure_ready(self) -> bool:
         return bool(self.azure_endpoint and self.azure_api_key and self.azure_deployment)
+
+    @property
+    def ai_provider(self) -> str:
+        """'groq', 'azure', or '' when AI is not configured."""
+        if self.ai_provider_setting == "groq":
+            return "groq" if self._groq_ready else ""
+        if self.ai_provider_setting == "azure":
+            return "azure" if self._azure_ready else ""
+        if self._groq_ready:
+            return "groq"
+        return "azure" if self._azure_ready else ""
+
+    @property
+    def ai_model(self) -> str:
+        return {"groq": self.groq_model, "azure": self.azure_deployment}.get(self.ai_provider, "")
+
+    @property
+    def ai_enabled(self) -> bool:
+        return bool(self.ai_provider)
 
 
 settings = Settings()

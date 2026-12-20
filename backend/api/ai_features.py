@@ -261,8 +261,8 @@ def build_router(
         """Whether AI features are available, and today's usage. Never returns the key or endpoint."""
         return {
             "enabled": settings.ai_enabled,
-            "provider": "azure-openai" if settings.ai_enabled else None,
-            "deployment": settings.azure_deployment if settings.ai_enabled else None,
+            "provider": {"groq": "groq", "azure": "azure-openai"}.get(settings.ai_provider),
+            "deployment": settings.ai_model or None,
             "features": ["ask", "generate-architecture"] if settings.ai_enabled else [],
             "usage_today": llm.budget.snapshot() if settings.ai_enabled else None,
         }

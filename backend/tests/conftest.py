@@ -14,7 +14,7 @@ os.environ.setdefault("RATE_LIMIT_PER_MINUTE", "0")
 
 # Tests never use real AI credentials from backend/.env: set (empty) values first,
 # which the .env loader does not override. AI tests inject fake settings explicitly.
-for _name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_DEPLOYMENT"):
+for _name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_DEPLOYMENT", "GROQ_API_KEY", "AI_PROVIDER"):
     os.environ[_name] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
