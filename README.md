@@ -1,105 +1,98 @@
-# InsightX
+<p align="center">
+  <a href="https://breachboard.voidcraft.work">
+    <img src="docs/assets/readme/banner.png" alt="Breachboard: find the security flaws before you build anything" width="100%">
+  </a>
+</p>
 
-**Live site: [breachboard.voidcraft.work](https://breachboard.voidcraft.work)** (the project is being renamed to Breachboard). Design-stage security analysis tool; results under independent validation.
+<p align="center">
+  <a href="https://breachboard.voidcraft.work"><img alt="Try it live" src="https://img.shields.io/badge/Try_it_live-breachboard.voidcraft.work-171717?style=for-the-badge"></a>
+</p>
 
-Draw your system's architecture, get a rule-based security assessment of it, and see a hardened version.
+<p align="center">
+  <img alt="OWASP Top 10" src="https://img.shields.io/badge/OWASP-Top_10_(2021)-6D28D9?style=flat-square">
+  <img alt="STRIDE" src="https://img.shields.io/badge/STRIDE-threat_model-1D4ED8?style=flat-square">
+  <img alt="MITRE ATT&CK" src="https://img.shields.io/badge/MITRE-ATT%26CK-0F766E?style=flat-square">
+  <img alt="Status" src="https://img.shields.io/badge/status-under_independent_validation-B45309?style=flat-square">
+</p>
 
-InsightX is a web app with a drag-and-drop architecture canvas backed by a deterministic analysis API.
-It checks the diagram against OWASP Top 10, STRIDE and MITRE ATT&CK rules, tells you which of 25 modelled
-attacks are feasible and why, proposes the controls that block them, and exports a PDF report.
+<p align="center">
+  <b>Draw your system. See what an attacker would see. Fix it while it is still a diagram.</b>
+</p>
 
-## What it does
+---
 
-| Feature | What you get |
+Most security problems are decided long before the first line of code: what faces the Internet, which
+connections are encrypted, where the logs go. **Breachboard** checks those decisions on the architecture
+diagram itself, so you can fix them when a fix is just an edit.
+
+<p align="center">
+  <img src="docs/assets/readme/hero-window.png" alt="Breachboard analysing an example design: findings list, canvas with trust zones and a selected plaintext database connection, and finding details" width="100%">
+</p>
+
+## How it works
+
+| | |
 |---|---|
-| Architecture builder | 225 components in 13 categories (client to data, worldwide; see `docs/COMPONENT_CATALOG.md`), zones and trust boundaries, a protocol picker for connections, a searchable library, drag-and-drop canvas, per-component properties, connection configuration, 6 templates, save/load/export, versions with compare |
-| Security analysis | Risk score, OWASP findings with CVSS and CWE, STRIDE threats, MITRE techniques, prioritised recommendations |
-| Heal architecture | A hardened proposal shown side by side with the original; the risk reduction is measured by re-scanning the proposal |
-| Attack validation | Pick one of 20 catalog attacks; see whether it is feasible, which components are exposed, and a corrected architecture that is re-validated |
-| Attack simulation | Scenarios derived from the findings, run against the diagram, showing which nodes fall |
-| PDF report | The hardening proposal as a document |
-| Quick start | A starter architecture from a description: drafted by AI when it is enabled, otherwise chosen from templates by keyword |
-| Ask AI (optional) | A chat tab in the analysis dashboard that explains and prioritises the rule-engine findings for your diagram |
+| **1. Draw** | Drag components onto a canvas, group them into trust zones and pick the protocol on every connection. |
+| **2. Analyse** | A rule engine checks the design against OWASP Top 10, STRIDE and MITRE ATT&CK, with CWE IDs, a risk score and recommendations. |
+| **3. Harden** | Self-healing proposes a safer version of your design and re-scans it, so you see the difference side by side. |
+| **4. Attack demonstration** | Watch real attacks, such as a port scan or SQL injection, run against throwaway containers on an isolated lab machine. |
+| **5. Report** | Save designs, keep attack history and export a PDF to bring to a design review. |
 
-### What it is not
+## Model the system you actually run
 
-- **Nothing is executed against real systems.** Attack simulation is a model: each component type maps to a
-  reference vulnerability profile. The data assets and accounts it shows are examples.
-- **AI is optional and never decides findings.** Analysis is rule-based and deterministic. With Azure
-  OpenAI configured (`backend/.env`, see `docs/ENVIRONMENT_VARIABLES.md`), "Ask AI" explains the findings
-  and "Quick start" drafts diagrams with a model; without it both fall back or hide.
-- **"Case studies" are illustrative patterns**, not records from a real incident database, and are labelled so.
-- **No user accounts in the main app.** See `docs/SECURITY.md` before putting it on the internet.
+225 component types, from web servers and databases to Kubernetes, IoT/OT, SaaS and AI services. Each one
+has real security settings, and each connection has a real protocol, so a plaintext hop across a trust
+boundary is visible.
 
-## Run it
+<p align="center">
+  <img src="docs/assets/readme/model.png" alt="Component properties, the component library, trust zones and the protocol picker" width="100%">
+</p>
 
-### Docker (one command)
+## See the fix, then see the attack
+
+<p align="center">
+  <img src="docs/assets/readme/harden.png" alt="A self-healing proposal next to an attack demonstration log" width="100%">
+</p>
+
+> The attack demonstration currently builds its lab from a fixed template, not from your exact design.
+
+## Honest about where it stands
+
+**Design-stage security analysis tool; results under independent validation.**
+
+The analysis is measured against a public benchmark of 31 labelled designs, including reconstructions of real
+breaches, and the results are published in this repository. It does not meet its accuracy targets yet. Use
+it to start a security conversation, not to end one. It is not a penetration test, a compliance audit or a
+guarantee that a system is secure.
+
+<p align="center">
+  <img src="docs/assets/readme/status.png" alt="Benchmark groups and accuracy targets, most marked 'Not yet'" width="100%">
+</p>
+
+Details: [benchmark](benchmarks/README.md) · [audit results](docs/audit-results.md) · [remediation status](docs/remediation-status.md)
+
+## Your data and AI
+
+AI features (a security copilot, suggestions and generating a design from a description) are **off until you
+turn them on**. You see exactly what would be sent first, and the rule-based analysis never needs AI. See
+the [privacy notice (draft)](https://breachboard.voidcraft.work/privacy).
+
+## Get started
+
+**Use it:** open [breachboard.voidcraft.work](https://breachboard.voidcraft.work) and create a free account.
+
+**Run it yourself:**
 
 ```bash
-docker compose up --build
+docker compose up --build    # then open http://localhost:3000
 ```
 
-Open http://localhost:3000. The API is at http://localhost:8000 (docs at `/docs`).
+Setup without Docker, tests, project layout and all documentation are in the
+[developer guide](docs/DEVELOPMENT.md).
 
-### Without Docker
+---
 
-Requirements: Node.js 20 or newer, Python 3.9 or newer.
-
-```bash
-# Terminal 1: API
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r backend/requirements.txt
-python backend/api/security_agent_rulebased.py
-
-# Terminal 2: web app
-cd client/src/my-next-app
-npm ci
-npm run dev
-```
-
-Open http://localhost:3000 (use `localhost`, not `127.0.0.1`, in development).
-
-No configuration is needed. Optional settings are in `docs/ENVIRONMENT_VARIABLES.md`.
-
-## Test it
-
-```bash
-cd backend && pip install -r requirements-dev.txt && python -m pytest          # 125 API and rule tests
-cd client/src/my-next-app && npm run lint && npm run typecheck && npm test     # 88 unit tests
-npm run build
-npm run test:e2e        # 34 browser checks; needs Chrome, the web app on :3000 and the API on :8000
-node scripts/e2e-ai.mjs # 9 AI checks; opt-in, makes ~3 real (billed) model calls
-```
-
-## Repository layout
-
-| Path | What it is |
-|---|---|
-| `client/src/my-next-app/` | The web app (Next.js 16, React 19, React Flow, Tailwind 4) |
-| `backend/` | The rule-based API (FastAPI) and the rule engines; an optional LLM service |
-| `docs/` | Documentation; `docs/baseline/` is the audit of the project as it was found |
-| `backend-auth/`, `frontend-auth/` | A standalone email one-time-code signup service and its UI. Not connected to the main app |
-| `docker-orchestrator/`, `docker-components/`, `attack-scripts/` | Experimental, intentionally vulnerable practice lab. Not used by the app. Read `docker-orchestrator/README.md` first |
-| `repo_check/` | Standalone regex-based repository scanner (CLI) |
-| `scripts/` | Unfinished incident-dataset pipeline used only by the optional LLM service |
-| `experimental/legacy/` | Earlier prototypes kept for reference |
-
-## Documentation
-
-| Document | Contents |
-|---|---|
-| `docs/ARCHITECTURE.md` | How the pieces fit and how a request flows |
-| `docs/API_DOCUMENTATION.md` | Every endpoint, request and response |
-| `docs/ENVIRONMENT_VARIABLES.md` | All settings |
-| `docs/DATABASE.md` | Optional MongoDB persistence |
-| `docs/DEPLOYMENT.md` | Local, Docker and production setup, rollback |
-| `docs/SECURITY.md` | What was fixed, what is still open, credentials to rotate |
-| `docs/TROUBLESHOOTING.md` | Common problems |
-| `docs/PRODUCTION_READINESS.md` | What was verified and what blocks a public launch |
-| `docs/PRODUCTION_ROADMAP.md` | Prioritised work list with status |
-| `docs/CHANGELOG.md` | What changed |
-
-## Security notice
-
-Three credentials were committed to this repository's history before the hardening work. If you own this
-repository, rotate them: see `docs/SECURITY.md`.
+<p align="center">
+  <sub>Built with Next.js, React Flow, FastAPI and Docker · <a href="docs/SECURITY.md">Security</a> · <a href="docs/DEVELOPMENT.md">Developer guide</a></sub>
+</p>
