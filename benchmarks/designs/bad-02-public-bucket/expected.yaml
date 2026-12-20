@@ -1,0 +1,22 @@
+# Labels for bad-02-public-bucket. Frozen; see benchmarks/README.md before changing.
+design: bad-02-public-bucket
+status: provisional – needs external review
+category: bad
+title: Customer documents in a public bucket
+summary: Uploaded ID documents are stored in a bucket whose policy allows anonymous reads.
+issues:
+- id: bucket-public
+  class: public-object-storage
+  severity: critical
+  components:
+  - bucket
+  reason: Public access is not blocked and the policy grants anonymous GetObject on identity documents.
+  sources:
+  - CWE-732
+  - ATT&CK T1530
+  - CIS Critical Security Controls v8 3.3
+acceptable_extra:
+- class: missing-security-logging
+  components:
+  - bucket
+  reason: Bucket access logging is off.

@@ -1,0 +1,26 @@
+# Labels for modern-02-kubernetes-privileged. Frozen; see benchmarks/README.md before changing.
+design: modern-02-kubernetes-privileged
+status: provisional – needs external review
+category: modern
+title: Kubernetes with a privileged pod
+summary: A log-shipping DaemonSet runs privileged with host networking and a hostPath mount, and uses node credentials.
+issues:
+- id: priv-pod
+  class: privileged-container
+  severity: high
+  components:
+  - agent
+  reason: A privileged pod with host namespaces and hostPath can take over its node; compromise of the agent image
+    escapes the container.
+  sources:
+  - ATT&CK T1611
+  - NSA/CISA Kubernetes Hardening Guide v1.2
+- id: node-creds
+  class: excessive-privilege
+  severity: medium
+  components:
+  - agent
+  reason: The pod uses node credentials and a non-least-privilege service account.
+  sources:
+  - CWE-250
+acceptable_extra: []

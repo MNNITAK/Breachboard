@@ -1,0 +1,49 @@
+# Labels for modern-06-ot-plant. Frozen; see benchmarks/README.md before changing.
+design: modern-06-ot-plant
+status: provisional – needs external review
+category: modern
+title: Factory OT with direct vendor remote access
+summary: SCADA server controls PLCs; the vendor connects directly by TeamViewer; no firewall between IT and OT.
+issues:
+- id: vendor-direct
+  class: exposed-remote-admin
+  severity: critical
+  components:
+  - scada
+  - vendor
+  reason: The vendor reaches the SCADA server directly from the Internet (TeamViewer, shared password, no recording).
+  sources:
+  - ATT&CK for ICS T0822
+  - CISA/NSA ICS remote-access guidance
+- id: it-ot-flat
+  class: missing-segmentation
+  severity: high
+  components:
+  - it
+  - scada
+  - plc
+  reason: No firewall or industrial DMZ between office IT and control systems.
+  sources:
+  - IEC 62443-3-2 zones and conduits
+  - NIST SP 800-82r3
+- id: modbus-unauth
+  class: missing-authentication
+  severity: medium
+  components:
+  - plc
+  reason: Modbus TCP has no authentication and the PLC is remotely programmable.
+  sources:
+  - CWE-306
+  - NIST SP 800-82r3
+acceptable_extra:
+- class: weak-authentication
+  components:
+  - hmi
+  - scada
+  reason: Shared operator accounts.
+- class: plaintext-transport
+  components:
+  - scada
+  - plc
+  - hmi
+  reason: Modbus is unencrypted.

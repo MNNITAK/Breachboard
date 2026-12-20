@@ -1,0 +1,18 @@
+# Labels for bad-08-hardcoded-secrets. Frozen; see benchmarks/README.md before changing.
+design: bad-08-hardcoded-secrets
+status: provisional – needs external review
+category: bad
+title: Secrets hard-coded in a public repository
+summary: The app's database password and payment API key are hard-coded and the repository is public.
+issues:
+- id: secrets-in-code
+  class: secrets-exposure
+  severity: critical
+  components:
+  - app
+  - repo
+  reason: Credentials are hard-coded and the repository is public with no secret scanning, so anyone can read them.
+  sources:
+  - CWE-798
+  - CIS Critical Security Controls v8 16.1
+acceptable_extra: []

@@ -1,0 +1,121 @@
+# Benchmark design breach-target-2013. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Target 2013 (reconstruction)
+  architecture_type: benchmark
+  description: 'Reconstruction of the 2013 Target breach as described in the US Senate Commerce Committee staff
+    report: credentials stolen from an HVAC vendor were used on a vendor portal, attackers moved to point-of-sale
+    systems, installed card-scraping malware and sent data out over FTP.'
+nodes:
+- id: vendor
+  type: partner_organization
+  name: HVAC vendor
+  properties:
+    basic.partner_type: Supplier
+    authentication.auth_method: Shared password
+    security.least_privilege_scopes: false
+    monitoring.partner_activity_logging: false
+    zone: internet
+    zone_name: Internet
+- id: portal
+  type: remote_access_portal
+  name: Vendor portal
+  properties:
+    security.mfa_required: false
+    access_control.rbac: false
+    access_control.ip_whitelisting: false
+    zone: corporate_network
+    zone_name: Corporate + stores (flat)
+- id: corp
+  type: application_server
+  name: Internal servers
+  properties:
+    zone: corporate_network
+    zone_name: Corporate + stores (flat)
+- id: pos
+  type: pos_terminal
+  name: Store POS
+  properties:
+    payment.point_to_point_encryption: None
+    payment.tokenization: false
+    network.network_segmented_from_corporate: false
+    security.pci_dss_scope: Full scope
+    zone: corporate_network
+    zone_name: Corporate + stores (flat)
+- id: ids
+  type: ids_ips
+  name: Malware detection
+  properties:
+    actions.alert_only: true
+    actions.block_traffic: false
+    zone: corporate_network
+    zone_name: Corporate + stores (flat)
+- id: ftp
+  type: internet
+  name: Attacker FTP server
+  properties:
+    zone: internet
+    zone_name: Internet
+connections:
+- id: vendor__portal
+  source: vendor
+  target: portal
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: portal__corp
+  source: portal
+  target: corp
+  type: network
+  properties:
+    protocol: smb2
+    encrypted: false
+- id: corp__pos
+  source: corp
+  target: pos
+  type: network
+  properties:
+    protocol: smb2
+    encrypted: false
+- id: pos__corp
+  source: pos
+  target: corp
+  type: network
+  properties:
+    protocol: smb2
+    encrypted: false
+- id: corp__ftp
+  source: corp
+  target: ftp
+  type: network
+  properties:
+    protocol: ftp
+    encrypted: false
+- id: corp__ids
+  source: corp
+  target: ids
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - vendor
+  - ftp
+- zone_id: z_corp
+  name: Corporate + stores (flat)
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - portal
+  - corp
+  - pos
+  - ids

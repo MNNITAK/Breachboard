@@ -1,0 +1,140 @@
+# Benchmark design good-05-bastion-admin. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Admin access via VPN and bastion
+  architecture_type: benchmark
+  description: Administrators reach private servers only through a client VPN with MFA and a bastion that records
+    sessions.
+nodes:
+- id: admin
+  type: admin_workstation
+  name: Admin workstation
+  properties:
+    security.hardened: true
+    security.privileged_access_workstation: true
+    security.mfa_required: true
+    access.vpn_required: true
+    zone: internet
+    zone_name: Internet
+- id: vpn
+  type: vpn_gateway
+  name: Client VPN
+  properties:
+    basic.vpn_type: Client-to-Site
+    basic.protocol: WireGuard
+    security.authentication: Certificate
+    security.mfa_enabled: true
+    security.split_tunneling: false
+    configuration.logging_enabled: true
+    zone: management_zone
+    zone_name: Management
+- id: bastion
+  type: bastion_host
+  name: Bastion
+  properties:
+    security.mfa_required: true
+    security.key_based_auth_only: true
+    security.session_recording: true
+    security.command_logging: true
+    security.allowed_protocols: SSH
+    security.auto_logout_minutes: 15
+    zone: management_zone
+    zone_name: Management
+- id: srv1
+  type: virtual_machine
+  name: Private server 1
+  properties:
+    basic.os: Linux
+    security.firewall_enabled: true
+    security.encryption_at_rest: true
+    security.ssh_key_only: true
+    security.monitoring_enabled: true
+    security.backup_enabled: true
+    networking.public_ip: false
+    zone: private_subnet
+    zone_name: Servers
+- id: srv2
+  type: virtual_machine
+  name: Private server 2
+  properties:
+    basic.os: Linux
+    security.firewall_enabled: true
+    security.encryption_at_rest: true
+    security.ssh_key_only: true
+    security.monitoring_enabled: true
+    security.backup_enabled: true
+    networking.public_ip: false
+    zone: private_subnet
+    zone_name: Servers
+- id: siem
+  type: siem
+  name: SIEM
+  properties:
+    data_sources.server_logs: true
+    data_sources.authentication_logs: true
+    features.real_time_alerting: true
+    zone: management_zone
+    zone_name: Management
+connections:
+- id: admin__vpn
+  source: admin
+  target: vpn
+  type: network
+  properties:
+    protocol: wireguard
+    encrypted: true
+- id: vpn__bastion
+  source: vpn
+  target: bastion
+  type: network
+  properties:
+    protocol: ssh
+    encrypted: true
+- id: bastion__srv1
+  source: bastion
+  target: srv1
+  type: network
+  properties:
+    protocol: ssh
+    encrypted: true
+- id: bastion__srv2
+  source: bastion
+  target: srv2
+  type: network
+  properties:
+    protocol: ssh
+    encrypted: true
+- id: bastion__siem
+  source: bastion
+  target: siem
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - admin
+- zone_id: z_mgmt
+  name: Management
+  kind: management_zone
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - vpn
+  - bastion
+  - siem
+- zone_id: z_priv
+  name: Servers
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - srv1
+  - srv2

@@ -1,0 +1,139 @@
+# Benchmark design breach-capital-one-2019. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Capital One 2019 (reconstruction)
+  architecture_type: benchmark
+  description: 'Reconstruction of the publicly described 2019 Capital One cloud incident: a misconfigured web application
+    firewall on a cloud VM was used to obtain the VM role''s credentials, which could read customer data in storage
+    buckets.'
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: waf
+  type: virtual_machine
+  name: WAF on cloud VM
+  properties:
+    basic.provider: AWS EC2
+    basic.os: Linux
+    networking.public_ip: true
+    security.firewall_enabled: true
+    zone: public_subnet
+    zone_name: Public subnet
+- id: role
+  type: workload_identity
+  name: WAF instance role
+  properties:
+    credentials.credential_type: Cloud STS short-lived credentials
+    security.least_privilege_role_per_workload: false
+    attestation.node_attestation: Cloud instance identity document
+    zone: public_subnet
+    zone_name: Public subnet
+- id: sg
+  type: security_group
+  name: WAF security group
+  properties:
+    outbound_rules.allows_metadata_service: true
+    outbound_rules.egress_default: Allow all
+    zone: public_subnet
+    zone_name: Public subnet
+- id: app
+  type: application_server
+  name: Credit application backend
+  properties:
+    security.input_validation: true
+    zone: private_subnet
+    zone_name: Private
+- id: s3
+  type: object_storage
+  name: Customer data buckets
+  properties:
+    basic.provider: AWS S3
+    security.public_access_blocked: true
+    security.encryption_at_rest: true
+    security.bucket_policy: Readable by the WAF role
+    monitoring.access_analyzer: false
+    zone: private_subnet
+    zone_name: Private
+- id: logs
+  type: log_aggregator
+  name: Cloud logs
+  properties:
+    operations.forwarding_to_siem: false
+    operations.log_volume_alerting: false
+    zone: private_subnet
+    zone_name: Private
+connections:
+- id: inet__sg
+  source: inet
+  target: sg
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: sg__waf
+  source: sg
+  target: waf
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: waf__app
+  source: waf
+  target: app
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: waf__role
+  source: waf
+  target: role
+  type: network
+  properties:
+    protocol: http
+    encrypted: false
+- id: role__s3
+  source: role
+  target: s3
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: s3__logs
+  source: s3
+  target: logs
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_pub
+  name: Public subnet
+  kind: public_subnet
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - sg
+  - waf
+  - role
+- zone_id: z_priv
+  name: Private
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - app
+  - s3
+  - logs

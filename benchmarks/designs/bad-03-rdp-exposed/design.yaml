@@ -1,0 +1,68 @@
+# Benchmark design bad-03-rdp-exposed. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Windows server with RDP open to the Internet
+  architecture_type: benchmark
+  description: A Windows file server has a public IP and a security group that allows RDP from anywhere; password
+    login, no MFA.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: sg
+  type: security_group
+  name: Server security group
+  properties:
+    inbound_rules.allows_0_0_0_0_slash_0: true
+    inbound_rules.ssh_rdp_open_to_internet: true
+    inbound_rules.port_ranges_used: '3389'
+    zone: public_subnet
+    zone_name: Public subnet
+- id: vm
+  type: virtual_machine
+  name: File server
+  properties:
+    basic.os: Windows
+    networking.public_ip: true
+    security.ssh_key_only: false
+    security.encryption_at_rest: true
+    security.backup_enabled: true
+    zone: public_subnet
+    zone_name: Public subnet
+connections:
+- id: inet__sg
+  source: inet
+  target: sg
+  type: network
+  properties:
+    protocol: rdp
+    encrypted: true
+    port: 3389
+- id: sg__vm
+  source: sg
+  target: vm
+  type: network
+  properties:
+    protocol: rdp
+    encrypted: true
+    port: 3389
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_pub
+  name: Public subnet
+  kind: public_subnet
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - sg
+  - vm

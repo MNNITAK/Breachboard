@@ -1,0 +1,249 @@
+# Benchmark design good-01-three-tier-web. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Three-tier web shop, hardened
+  architecture_type: benchmark
+  description: Public shop behind CDN + WAF + TLS load balancer; private app tier and database; MFA admin access;
+    central logging and tested backups.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: cdn
+  type: cdn
+  name: Edge CDN
+  properties:
+    security.ssl_enabled: true
+    security.ddos_protection: true
+    security.bot_protection: true
+    zone: dmz
+    zone_name: Edge
+- id: waf
+  type: waf
+  name: Web firewall
+  properties:
+    protection.owasp_top_10: true
+    protection.sql_injection: true
+    protection.xss_protection: true
+    protection.ddos_protection: true
+    protection.bot_detection: true
+    configuration.blocking_mode: Block
+    configuration.rate_limiting: true
+    logging.log_blocked_requests: true
+    logging.log_destination: SIEM
+    zone: dmz
+    zone_name: Edge
+- id: lb
+  type: load_balancer
+  name: Load balancer
+  properties:
+    basic.lb_type: Application (Layer 7)
+    security.ssl_termination: true
+    security.tls_version: TLS 1.2
+    security.waf_integration: true
+    security.access_logs: true
+    configuration.health_check_enabled: true
+    zone: dmz
+    zone_name: Edge
+- id: app1
+  type: application_server
+  name: Shop app 1
+  properties:
+    basic.zone: Private
+    security.firewall_enabled: true
+    security.input_validation: true
+    security.output_encoding: true
+    security.secrets_management: AWS Secrets Manager
+    security.dependency_scanning: true
+    performance.auto_scaling: true
+    performance.session_management: Redis
+    zone: private_subnet
+    zone_name: App subnet
+- id: app2
+  type: application_server
+  name: Shop app 2
+  properties:
+    basic.zone: Private
+    security.firewall_enabled: true
+    security.input_validation: true
+    security.output_encoding: true
+    security.secrets_management: AWS Secrets Manager
+    security.dependency_scanning: true
+    performance.auto_scaling: true
+    performance.session_management: Redis
+    zone: private_subnet
+    zone_name: App subnet
+- id: db
+  type: relational_database
+  name: Orders database
+  properties:
+    basic.engine: PostgreSQL
+    basic.environment: Production
+    security.network_exposure: Private only (VPC / private endpoint)
+    security.auth_method: IAM / Entra ID auth
+    security.tls_in_transit: TLS 1.2+
+    security.encryption_at_rest: Customer-managed keys (KMS)
+    security.least_privilege_app_user: true
+    security.superuser_used_by_app: false
+    security.audit_logging: DDL + privileged ops (pgAudit)
+    replication.replication_mode: Synchronous
+    replication.replica_count: 1
+    replication.failover: Managed automatic
+    backup_recovery.backup_frequency: Continuous (WAL/binlog archiving)
+    backup_recovery.point_in_time_recovery: true
+    backup_recovery.backups_encrypted: true
+    backup_recovery.restore_tested: true
+    monitoring.log_sink: SIEM
+    zone: restricted_zone
+    zone_name: Data subnet
+- id: idp
+  type: identity_provider
+  name: Staff SSO
+  properties:
+    authentication.mfa_enabled: true
+    authentication.mfa_methods: Hardware Token
+    authentication.sso_enabled: true
+    security.account_lockout: true
+    features.role_based_access: true
+    features.conditional_access: true
+    features.audit_logging: true
+    zone: private_subnet
+    zone_name: App subnet
+- id: siem
+  type: siem
+  name: Security monitoring
+  properties:
+    data_sources.firewall_logs: true
+    data_sources.server_logs: true
+    data_sources.application_logs: true
+    data_sources.authentication_logs: true
+    data_sources.cloud_logs: true
+    features.real_time_alerting: true
+    features.correlation_rules: true
+    security.encryption_at_rest: true
+    zone: restricted_zone
+    zone_name: Data subnet
+- id: bak
+  type: backup_system
+  name: Backups
+  properties:
+    basic.backup_type: Incremental
+    schedule.frequency: Daily
+    security.encryption_at_rest: true
+    security.immutable_backups: true
+    security.offsite_copy: true
+    recovery.restore_tested: true
+    zone: restricted_zone
+    zone_name: Data subnet
+connections:
+- id: inet__cdn
+  source: inet
+  target: cdn
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: cdn__waf
+  source: cdn
+  target: waf
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: waf__lb
+  source: waf
+  target: lb
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: lb__app1
+  source: lb
+  target: app1
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: lb__app2
+  source: lb
+  target: app2
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: app1__db
+  source: app1
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+- id: app2__db
+  source: app2
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+- id: app1__idp
+  source: app1
+  target: idp
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: app1__siem
+  source: app1
+  target: siem
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: db__bak
+  source: db
+  target: bak
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_edge
+  name: Edge
+  kind: dmz
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - cdn
+  - waf
+  - lb
+- zone_id: z_app
+  name: App subnet
+  kind: private_subnet
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - app1
+  - app2
+  - idp
+- zone_id: z_data
+  name: Data subnet
+  kind: restricted_zone
+  trust: 4
+  trust_level: high
+  internet_facing: false
+  components:
+  - db
+  - bak
+  - siem

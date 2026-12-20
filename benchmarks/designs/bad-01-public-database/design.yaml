@@ -1,0 +1,78 @@
+# Benchmark design bad-01-public-database. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Database open to the Internet
+  architecture_type: benchmark
+  description: A customer database listens on a public endpoint with password (MD5) login; the web app also uses
+    it.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: app
+  type: web_server
+  name: Website
+  properties:
+    network.exposed_to_internet: true
+    services.ssl_tls_version: TLS 1.2
+    security.waf_enabled: true
+    security.patch_level: Current
+    monitoring.logging_enabled: true
+    zone: public_subnet
+    zone_name: Public subnet
+- id: db
+  type: relational_database
+  name: Customer database
+  properties:
+    basic.engine: MySQL
+    security.network_exposure: Public endpoint (open)
+    security.auth_method: Password (MD5/legacy)
+    security.tls_in_transit: TLS 1.2+
+    security.encryption_at_rest: Provider-managed keys
+    backup_recovery.backup_frequency: Daily
+    monitoring.log_sink: SIEM
+    zone: public_subnet
+    zone_name: Public subnet
+connections:
+- id: inet__app
+  source: inet
+  target: app
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: app__db
+  source: app
+  target: db
+  type: network
+  properties:
+    protocol: mysql_tls
+    encrypted: true
+- id: inet__db
+  source: inet
+  target: db
+  type: network
+  properties:
+    protocol: mysql_tls
+    encrypted: true
+    port: 3306
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_pub
+  name: Public subnet
+  kind: public_subnet
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - app
+  - db

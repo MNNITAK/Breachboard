@@ -1,0 +1,97 @@
+# Benchmark design modern-02-kubernetes-privileged. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Kubernetes with a privileged pod
+  architecture_type: benchmark
+  description: A log-shipping DaemonSet runs privileged with host networking and a hostPath mount, and uses node
+    credentials.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: lb
+  type: load_balancer
+  name: Ingress LB
+  properties:
+    security.ssl_termination: true
+    security.tls_version: TLS 1.2
+    zone: private_subnet
+    zone_name: Cluster
+- id: k8s
+  type: kubernetes_cluster
+  name: Cluster
+  properties:
+    security.rbac_enabled: true
+    security.network_policies: true
+    security.audit_logging: true
+    security.secrets_encryption: true
+    zone: private_subnet
+    zone_name: Cluster
+- id: api
+  type: kubernetes_pod
+  name: API pods
+  properties:
+    security_context.pod_security_standard: Restricted
+    security_context.run_as_non_root: true
+    networking.network_policy: Default deny + explicit allow
+    zone: private_subnet
+    zone_name: Cluster
+- id: agent
+  type: kubernetes_pod
+  name: Log agent DaemonSet
+  properties:
+    basic.workload_kind: DaemonSet
+    security_context.pod_security_standard: Privileged
+    security_context.run_as_non_root: false
+    security_context.allow_privilege_escalation: true
+    security_context.host_network_pid_ipc: true
+    security_context.hostpath_volumes: true
+    identity.automount_service_account_token: true
+    identity.workload_identity: Node credentials
+    identity.rbac_least_privilege: false
+    zone: private_subnet
+    zone_name: Cluster
+connections:
+- id: inet__lb
+  source: inet
+  target: lb
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: lb__api
+  source: lb
+  target: api
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: agent__api
+  source: agent
+  target: api
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_cl
+  name: Cluster
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - lb
+  - k8s
+  - api
+  - agent

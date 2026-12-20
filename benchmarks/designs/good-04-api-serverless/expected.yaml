@@ -1,0 +1,9 @@
+# Labels for good-04-api-serverless. Frozen; see benchmarks/README.md before changing.
+design: good-04-api-serverless
+status: provisional – needs external review
+category: good
+title: Public API on serverless, hardened
+summary: 'Partner-facing REST API: API gateway with OAuth 2.0, request validation and rate limits; functions in
+  a VPC read a private managed database; secrets in a secrets manager.'
+issues: []
+acceptable_extra: []

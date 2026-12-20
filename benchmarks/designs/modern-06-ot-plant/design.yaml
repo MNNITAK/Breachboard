@@ -1,0 +1,104 @@
+# Benchmark design modern-06-ot-plant. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Factory OT with direct vendor remote access
+  architecture_type: benchmark
+  description: SCADA server controls PLCs; the vendor connects directly by TeamViewer; no firewall between IT and
+    OT.
+nodes:
+- id: vendor
+  type: partner_organization
+  name: Equipment vendor
+  properties:
+    basic.partner_type: Outsourced service provider (MSP)
+    authentication.auth_method: Shared password
+    zone: internet
+    zone_name: Internet
+- id: it
+  type: user_workstation
+  name: Office PC
+  properties:
+    basic.managed: true
+    zone: corporate_network
+    zone_name: Plant network (IT and OT together)
+- id: scada
+  type: scada_server
+  name: SCADA server
+  properties:
+    remote_access.vendor_remote_access: Direct VPN / TeamViewer
+    remote_access.session_recording: false
+    segmentation.industrial_dmz: false
+    segmentation.it_ot_firewall: false
+    segmentation.direct_internet_access: true
+    segmentation.ot_ids: None
+    host_hardening.os_supported: true
+    security.shared_accounts: true
+    security.backup_offline: true
+    zone: corporate_network
+    zone_name: Plant network (IT and OT together)
+- id: plc
+  type: plc_controller
+  name: PLC
+  properties:
+    security.default_password_changed: true
+    security.exposed_to_internet: false
+    program_protection.key_switch_mode: REM/PROG (remote programmable)
+    communication.protocol_security: None
+    zone: corporate_network
+    zone_name: Plant network (IT and OT together)
+- id: hmi
+  type: hmi_station
+  name: HMI
+  properties:
+    operator_access.operator_authentication: Shared login
+    security.default_credentials_changed: true
+    zone: corporate_network
+    zone_name: Plant network (IT and OT together)
+connections:
+- id: vendor__scada
+  source: vendor
+  target: scada
+  type: network
+  properties:
+    protocol: rdp
+    encrypted: true
+- id: it__scada
+  source: it
+  target: scada
+  type: network
+  properties:
+    protocol: rdp
+    encrypted: true
+- id: scada__plc
+  source: scada
+  target: plc
+  type: network
+  properties:
+    protocol: modbus_tcp
+    encrypted: false
+- id: hmi__plc
+  source: hmi
+  target: plc
+  type: network
+  properties:
+    protocol: modbus_tcp
+    encrypted: false
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - vendor
+- zone_id: z_net
+  name: Plant network (IT and OT together)
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - it
+  - scada
+  - plc
+  - hmi

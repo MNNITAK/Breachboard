@@ -1,0 +1,90 @@
+# Benchmark design breach-moveit-2023. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: MOVEit Transfer 2023 (reconstruction)
+  architecture_type: benchmark
+  description: 'Reconstruction of the 2023 MOVEit Transfer mass exploitation: an Internet-facing managed file transfer
+    web application vulnerable to SQL injection (CVE-2023-34362), web shell, theft of stored files.'
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: mft
+  type: application_server
+  name: MOVEit Transfer
+  properties:
+    basic.os: Windows
+    application.runtime: .NET Core
+    security.input_validation: false
+    security.firewall_enabled: true
+    zone: dmz
+    zone_name: DMZ
+- id: db
+  type: database
+  name: MOVEit database
+  properties:
+    database.db_type: SQL Server
+    data_classification.data_sensitivity: Restricted
+    data_classification.contains_pii: true
+    security.exposed_to_internet: false
+    zone: private_subnet
+    zone_name: Internal
+- id: files
+  type: file_storage
+  name: Transferred files
+  properties:
+    data_classification.contains_pii: true
+    data_classification.data_sensitivity: Restricted
+    security.encryption_at_rest: true
+    zone: private_subnet
+    zone_name: Internal
+connections:
+- id: inet__mft
+  source: inet
+  target: mft
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: mft__db
+  source: mft
+  target: db
+  type: network
+  properties:
+    protocol: mssql_tds_tls
+    encrypted: true
+- id: mft__files
+  source: mft
+  target: files
+  type: network
+  properties:
+    protocol: smb3_encrypted
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_dmz
+  name: DMZ
+  kind: dmz
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - mft
+- zone_id: z_int
+  name: Internal
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - db
+  - files

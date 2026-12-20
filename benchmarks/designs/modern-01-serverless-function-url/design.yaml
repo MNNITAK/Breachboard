@@ -1,0 +1,106 @@
+# Benchmark design modern-01-serverless-function-url. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Serverless app with an open function URL
+  architecture_type: benchmark
+  description: Main API goes through an authenticated gateway, but a second function exposes a public function URL
+    with auth type None that deletes user records.
+nodes:
+- id: user
+  type: mobile_app
+  name: Mobile app
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: gw
+  type: api_gateway
+  name: API gateway
+  properties:
+    security.authentication: JWT
+    security.authorization: true
+    security.rate_limiting: true
+    features.request_validation: true
+    features.logging: true
+    zone: cloud_network
+    zone_name: Cloud account
+- id: fn1
+  type: serverless_function
+  name: Profile function
+  properties:
+    security.function_url_auth: IAM
+    security.secrets_manager: true
+    security.iam_role: profile table read/write
+    zone: cloud_network
+    zone_name: Cloud account
+- id: fn2
+  type: serverless_function
+  name: Cleanup function
+  properties:
+    security.function_url_auth: None
+    configuration.triggers: HTTP
+    security.iam_role: users table delete
+    zone: cloud_network
+    zone_name: Cloud account
+- id: db
+  type: key_value_store
+  name: Users table
+  properties:
+    security.encryption_at_rest: true
+    security.network_exposure: Private only
+    zone: cloud_network
+    zone_name: Cloud account
+connections:
+- id: user__gw
+  source: user
+  target: gw
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: gw__fn1
+  source: gw
+  target: fn1
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: fn1__db
+  source: fn1
+  target: db
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: user__fn2
+  source: user
+  target: fn2
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: fn2__db
+  source: fn2
+  target: db
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - user
+- zone_id: z_cloud
+  name: Cloud account
+  kind: cloud_network
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - gw
+  - fn1
+  - fn2
+  - db

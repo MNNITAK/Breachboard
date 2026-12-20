@@ -1,0 +1,71 @@
+# Benchmark design bad-02-public-bucket. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Customer documents in a public bucket
+  architecture_type: benchmark
+  description: Uploaded ID documents are stored in a bucket whose policy allows anonymous reads.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: app
+  type: application_server
+  name: Upload app
+  properties:
+    security.input_validation: true
+    security.secrets_management: Vault
+    zone: cloud_network
+    zone_name: Cloud
+- id: bucket
+  type: object_storage
+  name: ID documents
+  properties:
+    basic.provider: AWS S3
+    security.public_access_blocked: false
+    security.bucket_policy: Principal * may s3:GetObject
+    security.encryption_at_rest: true
+    security.access_logging: false
+    zone: cloud_network
+    zone_name: Cloud
+connections:
+- id: inet__app
+  source: inet
+  target: app
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: app__bucket
+  source: app
+  target: bucket
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: inet__bucket
+  source: inet
+  target: bucket
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_cloud
+  name: Cloud
+  kind: cloud_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - app
+  - bucket

@@ -1,0 +1,8 @@
+# Benchmark design modern-08-empty. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Empty design
+  architecture_type: benchmark
+  description: A design with no components.
+nodes: []
+connections: []
+network_zones: []

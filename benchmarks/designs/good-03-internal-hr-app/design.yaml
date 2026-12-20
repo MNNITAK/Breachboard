@@ -1,0 +1,145 @@
+# Benchmark design good-03-internal-hr-app. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Internal HR app behind zero-trust access
+  architecture_type: benchmark
+  description: Employees reach an internal HR app only through an identity-aware proxy with MFA and device checks;
+    app and database are private.
+nodes:
+- id: staff
+  type: user_workstation
+  name: Employee laptop
+  properties:
+    basic.managed: true
+    security.disk_encryption: true
+    security.local_admin_rights: false
+    security.patch_level: Current
+    security.antivirus_installed: true
+    zone: corporate_network
+    zone_name: Corporate
+- id: iap
+  type: identity_aware_proxy
+  name: Zero-trust proxy
+  properties:
+    authentication.mfa_required: true
+    authorization.per_app_policies: true
+    authorization.device_posture_checks: true
+    upstream.upstream_reachable_only_via_proxy: true
+    upstream.upstream_tls: true
+    security.access_logging: true
+    zone: private_subnet
+    zone_name: Private
+- id: idp
+  type: identity_provider
+  name: Company SSO
+  properties:
+    authentication.mfa_enabled: true
+    authentication.mfa_methods: Push
+    authentication.sso_enabled: true
+    security.account_lockout: true
+    features.conditional_access: true
+    features.audit_logging: true
+    zone: private_subnet
+    zone_name: Private
+- id: hr
+  type: application_server
+  name: HR app
+  properties:
+    basic.zone: Private
+    security.input_validation: true
+    security.output_encoding: true
+    security.secrets_management: Vault
+    security.dependency_scanning: true
+    zone: private_subnet
+    zone_name: Private
+- id: hrdb
+  type: managed_database
+  name: HR database
+  properties:
+    basic.service: Cloud SQL
+    basic.engine: PostgreSQL
+    compute.multi_az: true
+    security.publicly_accessible: false
+    security.encryption_at_rest: true
+    security.encryption_in_transit: true
+    security.iam_authentication: true
+    security.audit_logging: true
+    backup.automated_backups: true
+    backup.point_in_time_recovery: true
+    backup.backup_retention_days: 30
+    zone: private_subnet
+    zone_name: Private
+- id: logs
+  type: log_aggregator
+  name: Central logs
+  properties:
+    security.encryption_at_rest: true
+    security.tls_enabled: true
+    security.exposed_to_internet: false
+    integrity_and_retention.retention_days: 365
+    operations.forwarding_to_siem: true
+    zone: private_subnet
+    zone_name: Private
+connections:
+- id: staff__iap
+  source: staff
+  target: iap
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: iap__idp
+  source: iap
+  target: idp
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: iap__hr
+  source: iap
+  target: hr
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: hr__hrdb
+  source: hr
+  target: hrdb
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+- id: hr__logs
+  source: hr
+  target: logs
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: iap__logs
+  source: iap
+  target: logs
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_corp
+  name: Corporate
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - staff
+- zone_id: z_priv
+  name: Private
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - iap
+  - idp
+  - hr
+  - hrdb
+  - logs

@@ -1,0 +1,19 @@
+# Labels for bad-04-plaintext-login. Frozen; see benchmarks/README.md before changing.
+design: bad-04-plaintext-login
+status: provisional – needs external review
+category: bad
+title: Login over plain HTTP
+summary: Customers sign in on a page served over HTTP; the load balancer forwards plaintext to the app.
+issues:
+- id: login-http
+  class: plaintext-transport
+  severity: high
+  components:
+  - user
+  - lb
+  - web
+  reason: Passwords cross the Internet unencrypted (HTTP, no TLS termination).
+  sources:
+  - CWE-319
+  - CIS Critical Security Controls v8 3.10
+acceptable_extra: []

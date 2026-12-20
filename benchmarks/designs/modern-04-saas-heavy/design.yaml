@@ -1,0 +1,99 @@
+# Benchmark design modern-04-saas-heavy. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: SaaS-first company with one unmanaged app
+  architecture_type: benchmark
+  description: Staff use several SaaS apps through SSO with MFA, except the HR platform, which uses its own passwords
+    with no MFA and holds employee records.
+nodes:
+- id: staff
+  type: user_device
+  name: Employee laptop
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: idp
+  type: identity_provider
+  name: SSO
+  properties:
+    authentication.mfa_enabled: true
+    authentication.mfa_methods: Push
+    authentication.sso_enabled: true
+    features.conditional_access: true
+    features.audit_logging: true
+    zone: internet
+    zone_name: Internet
+- id: crm
+  type: saas_application
+  name: CRM
+  properties:
+    basic.application_type: CRM
+    security.sso_enabled: true
+    security.mfa_required: true
+    security.audit_logging: true
+    data.data_classification: Confidential
+    zone: internet
+    zone_name: Internet
+- id: collab
+  type: saas_application
+  name: Docs and chat
+  properties:
+    basic.application_type: Collaboration
+    security.sso_enabled: true
+    security.mfa_required: true
+    security.audit_logging: true
+    zone: internet
+    zone_name: Internet
+- id: hr
+  type: saas_application
+  name: HR platform
+  properties:
+    basic.application_type: HR
+    security.sso_enabled: false
+    security.mfa_required: false
+    data.data_stored: Employee
+    data.data_classification: Confidential
+    security.audit_logging: true
+    zone: internet
+    zone_name: Internet
+connections:
+- id: staff__idp
+  source: staff
+  target: idp
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: idp__crm
+  source: idp
+  target: crm
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: idp__collab
+  source: idp
+  target: collab
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: staff__hr
+  source: staff
+  target: hr
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - staff
+  - idp
+  - crm
+  - collab
+  - hr

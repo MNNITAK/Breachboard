@@ -1,0 +1,16 @@
+# Labels for good-02-static-site. Frozen; see benchmarks/README.md before changing.
+design: good-02-static-site
+status: provisional – needs external review
+category: good
+title: Static marketing site
+summary: Public marketing pages served from a private bucket through a CDN with origin access control. All content
+  is public by design; there is no login and no user data.
+issues: []
+acceptable_extra:
+- class: dos-exposure
+  components:
+  - cdn
+  reason: Rate limiting on a public static site is reasonable advice at low severity.
+notes:
+- 'No authentication is needed: the content is public by design. Reporting missing authentication, a missing database
+  WAF or missing MFA here is a false alarm.'

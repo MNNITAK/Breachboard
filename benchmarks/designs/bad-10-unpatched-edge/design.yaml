@@ -1,0 +1,76 @@
+# Benchmark design bad-10-unpatched-edge. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Unpatched Internet-facing web server
+  architecture_type: benchmark
+  description: The public web server has not been patched for over 90 days and has no vulnerability scanning.
+nodes:
+- id: inet
+  type: internet
+  name: Internet
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: web
+  type: web_server
+  name: Web server
+  properties:
+    network.exposed_to_internet: true
+    services.web_server_type: Apache
+    services.ssl_tls_version: TLS 1.2
+    security.patch_level: 90+ days old
+    security.vulnerability_scanning: false
+    security.waf_enabled: false
+    monitoring.logging_enabled: true
+    monitoring.log_destination: SIEM
+    zone: dmz
+    zone_name: DMZ
+- id: db
+  type: relational_database
+  name: Content DB
+  properties:
+    security.network_exposure: Private only (VPC / private endpoint)
+    security.tls_in_transit: TLS 1.2+
+    security.encryption_at_rest: Provider-managed keys
+    backup_recovery.backup_frequency: Daily
+    zone: private_subnet
+    zone_name: Private
+connections:
+- id: inet__web
+  source: inet
+  target: web
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: web__db
+  source: web
+  target: db
+  type: network
+  properties:
+    protocol: mysql_tls
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - inet
+- zone_id: z_dmz
+  name: DMZ
+  kind: dmz
+  trust: 1
+  trust_level: low
+  internet_facing: true
+  components:
+  - web
+- zone_id: z_priv
+  name: Private
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - db

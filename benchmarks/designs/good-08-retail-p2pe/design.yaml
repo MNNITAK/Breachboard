@@ -1,0 +1,91 @@
+# Benchmark design good-08-retail-p2pe. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Store payments with validated P2PE
+  architecture_type: benchmark
+  description: 'Card-present payments: PCI-validated point-to-point encryption and tokenisation on the terminals;
+    store network segmented; card data never decrypted in the store.'
+nodes:
+- id: pos
+  type: pos_terminal
+  name: Checkout terminal
+  properties:
+    payment.point_to_point_encryption: PCI-validated P2PE
+    payment.tokenization: true
+    payment.pin_entry_device_pts_certified: true
+    network.network_segmented_from_corporate: true
+    network.min_tls_version: TLS 1.2
+    physical_security.tamper_detection: true
+    security.default_credentials_changed: true
+    security.firmware_signed: true
+    security.pci_dss_scope: Out of scope (P2PE)
+    monitoring.audit_logging: true
+    zone: restricted_zone
+    zone_name: Payment segment
+- id: fw
+  type: firewall
+  name: Store firewall
+  properties:
+    configuration.default_policy: Deny All
+    configuration.stateful_inspection: true
+    security.logging_enabled: true
+    security.log_destination: SIEM
+    zone: corporate_network
+    zone_name: Store office
+- id: pay
+  type: payment_gateway
+  name: Payment processor
+  properties:
+    security.pci_dss_compliant: true
+    security.tokenization: true
+    security.encryption: TLS 1.2+
+    zone: internet
+    zone_name: Internet
+- id: corp
+  type: user_workstation
+  name: Back-office PC
+  properties:
+    basic.managed: true
+    security.patch_level: Current
+    zone: corporate_network
+    zone_name: Store office
+connections:
+- id: pos__fw
+  source: pos
+  target: fw
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: fw__pay
+  source: fw
+  target: pay
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_pos
+  name: Payment segment
+  kind: restricted_zone
+  trust: 4
+  trust_level: high
+  internet_facing: false
+  components:
+  - pos
+- zone_id: z_store
+  name: Store office
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - corp
+  - fw
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - pay

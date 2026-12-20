@@ -1,0 +1,35 @@
+# Labels for modern-03-cicd-supply-chain. Frozen; see benchmarks/README.md before changing.
+design: modern-03-cicd-supply-chain
+status: provisional – needs external review
+category: modern
+title: CI/CD with production keys on shared runners
+summary: Pull requests from forks run on the same CI runner that holds production deploy credentials in environment
+  variables; artifacts are not signed.
+issues:
+- id: fork-prod-creds
+  class: supply-chain-integrity
+  severity: critical
+  components:
+  - ci
+  - repo
+  reason: Untrusted fork pull requests run without approval on a runner that holds production deploy credentials,
+    so outside code can deploy to production.
+  sources:
+  - CWE-829
+  - ATT&CK T1195.002
+  - SLSA v1.0 Build L3
+- id: unsigned
+  class: supply-chain-integrity
+  severity: medium
+  components:
+  - reg
+  - prod
+  reason: Images are not signed and production does not verify signatures.
+  sources:
+  - CWE-494
+  - SLSA v1.0
+acceptable_extra:
+- class: secrets-exposure
+  components:
+  - ci
+  reason: Production credentials stored as plain environment variables.

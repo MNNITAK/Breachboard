@@ -1,0 +1,83 @@
+# Benchmark design modern-07-air-gapped. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Air-gapped research network
+  architecture_type: benchmark
+  description: 'An isolated lab network with no Internet connection: workstations, a file server and a database,
+    all patched and logged.'
+nodes:
+- id: ws
+  type: user_workstation
+  name: Lab workstation
+  properties:
+    basic.managed: true
+    security.disk_encryption: true
+    security.patch_level: Current
+    security.local_admin_rights: false
+    zone: restricted_zone
+    zone_name: Isolated lab
+- id: fs
+  type: network_file_share
+  name: Lab file server
+  properties:
+    security.encryption_at_rest: true
+    security.smb_encryption: true
+    security.access_auditing: true
+    resilience.backup_frequency: Daily
+    resilience.snapshots: true
+    zone: restricted_zone
+    zone_name: Isolated lab
+- id: db
+  type: relational_database
+  name: Results DB
+  properties:
+    security.network_exposure: Private only (VPC / private endpoint)
+    security.tls_in_transit: TLS 1.2+
+    security.encryption_at_rest: Provider-managed keys
+    security.auth_method: Kerberos / AD
+    backup_recovery.backup_frequency: Daily
+    backup_recovery.restore_tested: true
+    monitoring.log_sink: Centralised (ELK/Loki)
+    zone: restricted_zone
+    zone_name: Isolated lab
+- id: logs
+  type: log_aggregator
+  name: Local log server
+  properties:
+    integrity_and_retention.retention_days: 365
+    security.exposed_to_internet: false
+    zone: restricted_zone
+    zone_name: Isolated lab
+connections:
+- id: ws__fs
+  source: ws
+  target: fs
+  type: network
+  properties:
+    protocol: smb3_encrypted
+    encrypted: true
+- id: ws__db
+  source: ws
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+- id: db__logs
+  source: db
+  target: logs
+  type: network
+  properties:
+    protocol: syslog_tls
+    encrypted: true
+network_zones:
+- zone_id: z_lab
+  name: Isolated lab
+  kind: restricted_zone
+  trust: 4
+  trust_level: high
+  internet_facing: false
+  components:
+  - ws
+  - fs
+  - db
+  - logs

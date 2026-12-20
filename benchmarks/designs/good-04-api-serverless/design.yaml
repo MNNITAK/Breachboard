@@ -1,0 +1,134 @@
+# Benchmark design good-04-api-serverless. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Public API on serverless, hardened
+  architecture_type: benchmark
+  description: 'Partner-facing REST API: API gateway with OAuth 2.0, request validation and rate limits; functions
+    in a VPC read a private managed database; secrets in a secrets manager.'
+nodes:
+- id: partner
+  type: api_consumer
+  name: API client
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: gw
+  type: api_gateway
+  name: API gateway
+  properties:
+    basic.provider: AWS API Gateway
+    security.authentication: OAuth 2.0
+    security.authorization: true
+    security.rate_limiting: true
+    security.rate_limit_per_minute: 600
+    features.request_validation: true
+    features.logging: true
+    features.throttling: true
+    zone: cloud_network
+    zone_name: VPC
+- id: fn
+  type: serverless_function
+  name: Orders function
+  properties:
+    basic.provider: AWS Lambda
+    basic.runtime: Python
+    security.iam_role: 'orders-fn: read/write orders table only'
+    security.vpc_enabled: true
+    security.environment_variables_encrypted: true
+    security.secrets_manager: true
+    security.function_url_auth: IAM
+    configuration.triggers: API Gateway
+    zone: cloud_network
+    zone_name: VPC
+- id: db
+  type: managed_database
+  name: Orders database
+  properties:
+    basic.service: AWS RDS
+    basic.engine: PostgreSQL
+    compute.multi_az: true
+    security.publicly_accessible: false
+    security.encryption_at_rest: true
+    security.encryption_in_transit: true
+    security.iam_authentication: true
+    security.audit_logging: true
+    backup.automated_backups: true
+    backup.point_in_time_recovery: true
+    zone: cloud_network
+    zone_name: VPC
+- id: sm
+  type: secrets_manager
+  name: Secrets
+  properties:
+    security.encryption_at_rest: true
+    security.access_control: true
+    security.audit_logging: true
+    security.auto_rotation: true
+    security.rotation_period_days: 30
+    zone: cloud_network
+    zone_name: VPC
+- id: mon
+  type: siem
+  name: Monitoring
+  properties:
+    data_sources.cloud_logs: true
+    data_sources.application_logs: true
+    features.real_time_alerting: true
+    zone: cloud_network
+    zone_name: VPC
+connections:
+- id: partner__gw
+  source: partner
+  target: gw
+  type: network
+  properties:
+    protocol: rest_https
+    encrypted: true
+- id: gw__fn
+  source: gw
+  target: fn
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: fn__db
+  source: fn
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+- id: fn__sm
+  source: fn
+  target: sm
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: gw__mon
+  source: gw
+  target: mon
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - partner
+- zone_id: z_vpc
+  name: VPC
+  kind: cloud_network
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - gw
+  - fn
+  - db
+  - sm
+  - mon

@@ -1,0 +1,23 @@
+# Labels for bad-09-no-backups. Frozen; see benchmarks/README.md before changing.
+design: bad-09-no-backups
+status: provisional – needs external review
+category: bad
+title: Business data with no backups
+summary: The only copy of the accounting database and file share lives on one server; no backups exist.
+issues:
+- id: no-backup
+  class: missing-backups
+  severity: high
+  components:
+  - db
+  - fs
+  reason: Restricted business data has no backup; ransomware or a disk failure is unrecoverable.
+  sources:
+  - ATT&CK T1486
+  - CIS Critical Security Controls v8 11.2
+  - NIST CSF 2.0 PR.DS-11
+acceptable_extra:
+- class: availability-single-point
+  components:
+  - db
+  reason: No replication.

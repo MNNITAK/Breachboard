@@ -1,0 +1,116 @@
+# Benchmark design modern-03-cicd-supply-chain. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: CI/CD with production keys on shared runners
+  architecture_type: benchmark
+  description: Pull requests from forks run on the same CI runner that holds production deploy credentials in environment
+    variables; artifacts are not signed.
+nodes:
+- id: dev
+  type: user_device
+  name: Contributor
+  properties:
+    zone: internet
+    zone_name: Internet
+- id: repo
+  type: source_code_repository
+  name: Repository
+  properties:
+    basic.visibility: Public
+    security.fork_pr_workflow_approval: false
+    branch_protection.protected_default_branch: true
+    branch_protection.required_reviews: 1
+    secret_protection.secret_scanning: true
+    zone: internet
+    zone_name: Internet
+- id: ci
+  type: cicd_server
+  name: CI runner
+  properties:
+    basic.cicd_platform: GitHub Actions
+    security.secrets_management: Environment Variables
+    security.code_signing: false
+    security.artifact_scanning: false
+    security.pipeline_approval: false
+    features.auto_deployment: true
+    zone: cloud_network
+    zone_name: CI
+- id: reg
+  type: container_registry
+  name: Registry
+  properties:
+    basic.access: Private
+    security.image_signing: false
+    security.vulnerability_scanning: true
+    zone: cloud_network
+    zone_name: CI
+- id: prod
+  type: kubernetes_cluster
+  name: Production cluster
+  properties:
+    security.rbac_enabled: true
+    security.admission_controllers: false
+    zone: private_subnet
+    zone_name: Production
+connections:
+- id: dev__repo
+  source: dev
+  target: repo
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: repo__ci
+  source: repo
+  target: ci
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: ci__reg
+  source: ci
+  target: reg
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: ci__prod
+  source: ci
+  target: prod
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: reg__prod
+  source: reg
+  target: prod
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - dev
+  - repo
+- zone_id: z_ci
+  name: CI
+  kind: cloud_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - ci
+  - reg
+- zone_id: z_prod
+  name: Production
+  kind: private_subnet
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - prod

@@ -1,0 +1,11 @@
+# Labels for modern-07-air-gapped. Frozen; see benchmarks/README.md before changing.
+design: modern-07-air-gapped
+status: provisional – needs external review
+category: good
+title: Air-gapped research network
+summary: 'An isolated lab network with no Internet connection: workstations, a file server and a database, all patched
+  and logged.'
+issues: []
+acceptable_extra: []
+notes:
+- 'There is no Internet: findings about Internet exposure, WAFs, DDoS or rate limits are false alarms.'

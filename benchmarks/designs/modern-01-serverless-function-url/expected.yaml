@@ -1,0 +1,18 @@
+# Labels for modern-01-serverless-function-url. Frozen; see benchmarks/README.md before changing.
+design: modern-01-serverless-function-url
+status: provisional – needs external review
+category: modern
+title: Serverless app with an open function URL
+summary: Main API goes through an authenticated gateway, but a second function exposes a public function URL with
+  auth type None that deletes user records.
+issues:
+- id: fn-url-open
+  class: missing-authentication
+  severity: high
+  components:
+  - fn2
+  reason: A function that deletes user records is callable from the Internet without authentication, bypassing the
+    gateway.
+  sources:
+  - CWE-306
+acceptable_extra: []

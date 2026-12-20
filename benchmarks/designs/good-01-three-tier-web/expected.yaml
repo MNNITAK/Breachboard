@@ -1,0 +1,12 @@
+# Labels for good-01-three-tier-web. Frozen; see benchmarks/README.md before changing.
+design: good-01-three-tier-web
+status: provisional – needs external review
+category: good
+title: Three-tier web shop, hardened
+summary: Public shop behind CDN + WAF + TLS load balancer; private app tier and database; MFA admin access; central
+  logging and tested backups.
+issues: []
+acceptable_extra: []
+notes:
+- Every control the bad designs lack is present and configured; a correct engine reports no critical or high issue
+  here.

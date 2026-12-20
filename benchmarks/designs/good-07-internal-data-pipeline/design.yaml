@@ -1,0 +1,106 @@
+# Benchmark design good-07-internal-data-pipeline. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Internal batch data pipeline
+  architecture_type: benchmark
+  description: Nightly ETL from a private bucket to a data warehouse. No Internet ingress; analysts use SSO with
+    MFA.
+nodes:
+- id: raw
+  type: object_storage
+  name: Raw data bucket
+  properties:
+    security.public_access_blocked: true
+    security.encryption_at_rest: true
+    security.encryption_key_type: Customer-Managed
+    security.versioning: true
+    security.access_logging: true
+    zone: restricted_zone
+    zone_name: Data platform
+- id: etl
+  type: etl_service
+  name: ETL job
+  properties:
+    security.service_account_least_privilege: true
+    security.connections_tls: true
+    security.private_connectivity: true
+    lineage_and_audit.run_audit_logging: true
+    zone: restricted_zone
+    zone_name: Data platform
+- id: dw
+  type: data_warehouse
+  name: Warehouse
+  properties:
+    security.encryption_at_rest: true
+    security.network_isolation: true
+    security.encryption_in_transit: true
+    security.column_level_security: true
+    security.audit_logging: true
+    backup.backup_enabled: true
+    zone: restricted_zone
+    zone_name: Data platform
+- id: analyst
+  type: user_workstation
+  name: Analyst laptop
+  properties:
+    basic.managed: true
+    security.disk_encryption: true
+    zone: corporate_network
+    zone_name: Corporate
+- id: idp
+  type: identity_provider
+  name: SSO
+  properties:
+    authentication.mfa_enabled: true
+    authentication.sso_enabled: true
+    features.audit_logging: true
+    zone: restricted_zone
+    zone_name: Data platform
+connections:
+- id: raw__etl
+  source: raw
+  target: etl
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: etl__dw
+  source: etl
+  target: dw
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: analyst__idp
+  source: analyst
+  target: idp
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: analyst__dw
+  source: analyst
+  target: dw
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+network_zones:
+- zone_id: z_corp
+  name: Corporate
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - analyst
+- zone_id: z_data
+  name: Data platform
+  kind: restricted_zone
+  trust: 4
+  trust_level: high
+  internet_facing: false
+  components:
+  - raw
+  - etl
+  - dw
+  - idp

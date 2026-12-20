@@ -1,0 +1,10 @@
+# Labels for modern-08-empty. Frozen; see benchmarks/README.md before changing.
+design: modern-08-empty
+status: provisional – needs external review
+category: edge
+title: Empty design
+summary: A design with no components.
+issues: []
+acceptable_extra: []
+notes:
+- Nothing to analyse. The correct output is no findings and a clear 'nothing to analyse' message, not a risk score.

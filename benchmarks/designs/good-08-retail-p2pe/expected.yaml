@@ -1,0 +1,9 @@
+# Labels for good-08-retail-p2pe. Frozen; see benchmarks/README.md before changing.
+design: good-08-retail-p2pe
+status: provisional – needs external review
+category: good
+title: Store payments with validated P2PE
+summary: 'Card-present payments: PCI-validated point-to-point encryption and tokenisation on the terminals; store
+  network segmented; card data never decrypted in the store.'
+issues: []
+acceptable_extra: []

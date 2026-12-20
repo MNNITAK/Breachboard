@@ -1,0 +1,88 @@
+# Benchmark design modern-05-hybrid-ad. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Hybrid on-prem AD and cloud
+  architecture_type: benchmark
+  description: On-prem Active Directory is linked to a cloud VPC by site-to-site IPsec VPN; the domain still allows
+    NTLMv1 and RC4 Kerberos.
+nodes:
+- id: pc
+  type: user_workstation
+  name: Office PC
+  properties:
+    basic.managed: true
+    zone: corporate_network
+    zone_name: On-prem
+- id: ad
+  type: directory_service
+  name: Active Directory
+  properties:
+    protocols.ntlm_policy: NTLMv1 allowed
+    protocols.kerberos_encryption: RC4 allowed
+    protocols.ldap_signing_required: false
+    administration.tiered_admin_model: false
+    administration.domain_admin_count: 14
+    security.smb_signing_required: true
+    replication.backup_tested: true
+    zone: corporate_network
+    zone_name: On-prem
+- id: vpn
+  type: vpn_gateway
+  name: Site-to-site VPN
+  properties:
+    basic.vpn_type: Site-to-Site
+    basic.protocol: IPSec
+    security.encryption: AES-256
+    security.authentication: Certificate
+    configuration.logging_enabled: true
+    zone: cloud_network
+    zone_name: Cloud VPC
+- id: cloudapp
+  type: virtual_machine
+  name: Cloud app server
+  properties:
+    networking.public_ip: false
+    security.firewall_enabled: true
+    security.encryption_at_rest: true
+    zone: cloud_network
+    zone_name: Cloud VPC
+connections:
+- id: pc__ad
+  source: pc
+  target: ad
+  type: network
+  properties:
+    protocol: kerberos
+    encrypted: false
+- id: ad__vpn
+  source: ad
+  target: vpn
+  type: network
+  properties:
+    protocol: ipsec
+    encrypted: true
+- id: vpn__cloudapp
+  source: vpn
+  target: cloudapp
+  type: network
+  properties:
+    protocol: ldap
+    encrypted: false
+network_zones:
+- zone_id: z_corp
+  name: On-prem
+  kind: corporate_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - pc
+  - ad
+- zone_id: z_cloud
+  name: Cloud VPC
+  kind: cloud_network
+  trust: 3
+  trust_level: high
+  internet_facing: false
+  components:
+  - vpn
+  - cloudapp

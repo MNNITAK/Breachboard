@@ -1,0 +1,8 @@
+# Labels for good-07-internal-data-pipeline. Frozen; see benchmarks/README.md before changing.
+design: good-07-internal-data-pipeline
+status: provisional – needs external review
+category: good
+title: Internal batch data pipeline
+summary: Nightly ETL from a private bucket to a data warehouse. No Internet ingress; analysts use SSO with MFA.
+issues: []
+acceptable_extra: []

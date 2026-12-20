@@ -1,0 +1,86 @@
+# Benchmark design bad-08-hardcoded-secrets. Same shape as the web app's /api/analyze payload.
+metadata:
+  company_name: Secrets hard-coded in a public repository
+  architecture_type: benchmark
+  description: The app's database password and payment API key are hard-coded and the repository is public.
+nodes:
+- id: repo
+  type: source_code_repository
+  name: App repository
+  properties:
+    basic.visibility: Public
+    secret_protection.secret_scanning: false
+    secret_protection.push_protection: false
+    branch_protection.protected_default_branch: true
+    access.mfa_required: true
+    zone: internet
+    zone_name: Internet
+- id: app
+  type: application_server
+  name: App
+  properties:
+    security.secrets_management: Hardcoded
+    security.input_validation: true
+    zone: cloud_network
+    zone_name: Cloud
+- id: db
+  type: managed_database
+  name: Database
+  properties:
+    security.publicly_accessible: false
+    security.encryption_at_rest: true
+    security.encryption_in_transit: true
+    backup.automated_backups: true
+    zone: cloud_network
+    zone_name: Cloud
+- id: pay
+  type: third_party_api
+  name: Payment API
+  properties:
+    basic.service_type: Payment
+    security.authentication_method: API Key
+    security.encryption_in_transit: true
+    security.api_key_rotation: false
+    zone: internet
+    zone_name: Internet
+connections:
+- id: repo__app
+  source: repo
+  target: app
+  type: network
+  properties:
+    protocol: https
+    encrypted: true
+- id: app__db
+  source: app
+  target: db
+  type: network
+  properties:
+    protocol: postgresql_tls
+    encrypted: true
+- id: app__pay
+  source: app
+  target: pay
+  type: network
+  properties:
+    protocol: rest_https
+    encrypted: true
+network_zones:
+- zone_id: z_cloud
+  name: Cloud
+  kind: cloud_network
+  trust: 2
+  trust_level: medium
+  internet_facing: false
+  components:
+  - app
+  - db
+- zone_id: z_inet
+  name: Internet
+  kind: internet
+  trust: 0
+  trust_level: low
+  internet_facing: true
+  components:
+  - repo
+  - pay

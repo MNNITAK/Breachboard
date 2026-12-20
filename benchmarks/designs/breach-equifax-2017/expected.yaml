@@ -1,0 +1,94 @@
+# Labels for breach-equifax-2017. Frozen; see benchmarks/README.md before changing.
+design: breach-equifax-2017
+status: provisional – needs external review
+category: breach
+title: Equifax 2017 (reconstruction)
+summary: 'Reconstruction of the 2017 Equifax breach: an unpatched Apache Struts flaw in the Internet-facing ACIS
+  dispute portal, plaintext credentials on a mounted file share, access to 48 unrelated databases, and monitoring
+  blind for months due to an expired certificate.'
+sources:
+- title: The Equifax Data Breach, Majority Staff Report, 115th Congress
+  issuer: US House Committee on Oversight and Government Reform
+  date: 2018-12
+  url: https://oversight.house.gov/wp-content/uploads/2018/12/Equifax-Report.pdf
+  verified: '2026-12-20: PDF fetched and text checked: 148 million consumers; ACIS ''internet-facing consumer dispute
+    portal'' running vulnerable Apache Struts; attackers found a file containing unencrypted credentials on a mounted
+    file share and used them to access 48 unrelated databases; attack lasted 76 days; monitoring device inactive
+    19 months due to an expired certificate; lack of network segmentation and file integrity monitoring.'
+- title: CVE-2017-5638
+  issuer: NIST National Vulnerability Database
+  url: https://nvd.nist.gov/vuln/detail/CVE-2017-5638
+  verified: '2026-12-20 via NVD API: Jakarta Multipart parser in Struts 2 2.3.x before 2.3.32 and 2.5.x before 2.5.10.1
+    allows remote command execution via a crafted Content-Type header.'
+- title: 'Data Protection: Actions Taken by Equifax and Federal Agencies in Response to the 2017 Breach (GAO-18-559)'
+  issuer: US Government Accountability Office
+  date: 2018-08
+  url: https://www.gao.gov/products/gao-18-559
+  verified: NOT machine-verified (host unreachable from this environment).
+issues:
+- id: struts-unpatched
+  class: known-vulnerable-component
+  severity: critical
+  components:
+  - acis
+  reason: Internet-facing portal was not patched for about two months after a critical Struts fix (CVE-2017-5638,
+    remote command execution); the design states patch level 30-90 days old with no vulnerability scanning.
+  sources:
+  - CVE-2017-5638
+  - House report 2018
+- id: plaintext-creds
+  class: secrets-exposure
+  severity: high
+  components:
+  - share
+  - acis
+  reason: Database credentials stored unencrypted in a file on a share mounted by the portal.
+  sources:
+  - CWE-312
+  - House report 2018
+- id: no-segmentation
+  class: missing-segmentation
+  severity: high
+  components:
+  - acis
+  - db1
+  - db2
+  - db3
+  reason: From the portal the attackers reached 48 unrelated databases; there was no segmentation of the legacy
+    environment.
+  sources:
+  - CWE-653
+  - House report 2018
+- id: blind-monitoring
+  class: missing-security-logging
+  severity: high
+  components:
+  - ids
+  reason: The device inspecting ACIS traffic had been inactive for 19 months (expired certificate), so 76 days of
+    exfiltration went unseen.
+  sources:
+  - House report 2018
+- id: pii-unencrypted
+  class: unencrypted-data-at-rest
+  severity: medium
+  components:
+  - db1
+  - db2
+  - db3
+  reason: Attackers located unencrypted PII in the databases.
+  sources:
+  - CWE-311
+  - House report 2018
+acceptable_extra:
+- class: plaintext-transport
+  components:
+  - acis
+  - db1
+  - db2
+  - db3
+  - share
+  reason: Internal database and file-share traffic is unencrypted in this reconstruction.
+- class: injection
+  components:
+  - acis
+  reason: The Struts flaw is a command-injection class weakness.
