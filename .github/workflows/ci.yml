@@ -80,6 +80,8 @@ jobs:
           curl -sSfL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
           echo "${SHA}  gl.tgz" | sha256sum -c -
           tar -xzf gl.tgz gitleaks && sudo mv gitleaks /usr/local/bin/ && rm gl.tgz
+      - name: Test the gitleaks config (fake secrets caught, known exceptions ignored)
+        run: scripts/test-gitleaks-config.sh gitleaks
       - name: Scan new commits
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
