@@ -23,6 +23,8 @@ export interface Upstream {
   label: string;
   /** When the upstream needs a user id even with sign-in off (local use). */
   localUserId?: string;
+  /** Optional per-request policy; a returned Response is sent instead of forwarding. */
+  authorize?: (path: string[]) => Promise<Response | null>;
 }
 
 export async function forward(request: NextRequest, path: string[], upstream: Upstream): Promise<Response> {
@@ -42,6 +44,11 @@ export async function forward(request: NextRequest, path: string[], upstream: Up
   if (clerkEnabled) {
     userId = (await auth()).userId;
     if (!userId) return NextResponse.json({ detail: 'Sign in required' }, { status: 401 });
+  }
+
+  if (upstream.authorize) {
+    const refusal = await upstream.authorize(path);
+    if (refusal) return refusal;
   }
 
   const search = request.nextUrl.search;

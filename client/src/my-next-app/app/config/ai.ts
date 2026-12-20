@@ -1,10 +1,12 @@
 /**
- * Optional AI features. They exist only when the backend has an Azure OpenAI
- * deployment configured; the UI asks once and hides them otherwise.
+ * Optional AI features. They exist only when the backend has an AI provider configured
+ * and the user has not turned AI off (app/config/aiPreference.tsx); the UI asks once and
+ * hides them otherwise.
  */
 
 import { useEffect, useState } from 'react';
 import { apiUrl } from './api';
+import { useAiPreference } from './aiPreference';
 
 export interface AiStatus {
   enabled: boolean;
@@ -41,6 +43,7 @@ export async function fetchAiStatus(): Promise<AiStatus> {
 
 /** AI availability for a component. Starts as "off" and updates once the backend answers. */
 export function useAiStatus(): AiStatus {
+  const { preference } = useAiPreference();
   const [status, setStatus] = useState<AiStatus>(AI_DISABLED);
   useEffect(() => {
     let cancelled = false;
@@ -51,5 +54,5 @@ export function useAiStatus(): AiStatus {
       cancelled = true;
     };
   }, []);
-  return status;
+  return preference.disabled ? AI_DISABLED : status;
 }
