@@ -1,18 +1,30 @@
 import type { ReactNode } from 'react';
-import Link from 'next/link';
+import { SiteFrame } from '../site/SiteChrome';
 
-/** Centred frame for the Clerk sign-in and sign-up widgets. */
+/** Frame for the Clerk sign-in and sign-up widgets, in the public site's light theme. */
 export function AuthShell({ children }: { children: ReactNode }) {
   return (
-    <main className="flex h-screen flex-col items-center justify-center gap-6 overflow-auto bg-zinc-950 p-6">
-      <div className="text-center">
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Breachboard</h1>
-        <p className="mt-1 text-sm text-zinc-400">Sign in to design and analyse system architectures.</p>
-      </div>
-      {children}
-      <Link href="/" className="text-sm text-zinc-400 underline-offset-4 hover:text-zinc-200 hover:underline">
-        Back to the home page
-      </Link>
-    </main>
+    <SiteFrame>
+      <main id="main" className="grid-paper flex min-h-[calc(100vh-3.5rem)] flex-col items-center justify-center gap-6 px-5 py-14">
+        <div className="text-center">
+          <h1 className="text-[28px] font-semibold tracking-[-0.03em] text-ink">Welcome to Breachboard</h1>
+          <p className="mt-1.5 text-[15px] text-ink-2">Sign in to design and analyse system architectures.</p>
+        </div>
+        {children}
+      </main>
+    </SiteFrame>
   );
 }
+
+/** Overrides the app-wide dark Clerk theme (app/layout.tsx) for the light sign-in and sign-up pages. */
+export const lightClerkAppearance = {
+  variables: {
+    colorBackground: '#ffffff',
+    colorNeutral: '#171717',
+    colorPrimary: '#171717',
+    colorPrimaryForeground: '#ffffff',
+    colorForeground: '#171717',
+    colorInputForeground: '#171717',
+    colorInput: '#ffffff',
+  },
+};

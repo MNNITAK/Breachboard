@@ -1,29 +1,24 @@
 import React from 'react';
-import Link from 'next/link';
+import { SiteFrame, VALIDATION_NOTICE } from '../site/SiteChrome';
 
-/** Shared frame for the draft policy pages: scrollable, with the draft banner on top. */
+/** Shared frame for the draft policy pages: the public site's frame, with the draft banner on top. */
 export function PolicyPage({ title, updated, children }: { title: string; updated: string; children: React.ReactNode }) {
   return (
-    <main className="h-screen overflow-y-auto bg-zinc-950 text-zinc-200">
-      <div className="mx-auto max-w-3xl px-6 py-10">
-        <p className="mb-6 rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-200">
-          DRAFT – requires legal review. This template describes how the service currently works; it is not
-          final legal text.
-        </p>
-        <h1 className="text-2xl font-semibold text-white">{title}</h1>
-        <p className="mt-1 text-xs text-zinc-500">Last updated {updated}</p>
-        <p className="mt-4 text-sm text-zinc-400">
-          Breachboard: Design-stage security analysis tool; results under independent validation.
-        </p>
-        <div className="prose-policy mt-8 space-y-6 text-sm leading-relaxed [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-white [&_li]:ml-5 [&_li]:list-disc">
-          {children}
+    <SiteFrame>
+      <main id="main" className="bg-paper">
+        <div className="mx-auto max-w-3xl px-5 py-12 sm:px-6 sm:py-16">
+          <p className="mb-8 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
+            DRAFT – requires legal review. This template describes how the service currently works; it is not
+            final legal text.
+          </p>
+          <h1 className="text-[36px] font-semibold tracking-[-0.03em] text-ink">{title}</h1>
+          <p className="mt-1 font-mono text-xs text-ink-3">Last updated {updated}</p>
+          <p className="mt-4 text-[15px] text-ink-2">Breachboard: {VALIDATION_NOTICE}</p>
+          <div className="mt-10 space-y-8 rounded-xl border border-hair bg-white p-6 text-[15px] leading-relaxed text-ink-2 shadow-[0_1px_2px_rgb(0_0_0/0.03)] sm:p-8 [&_h2]:mb-2 [&_h2]:text-[18px] [&_h2]:font-semibold [&_h2]:tracking-[-0.01em] [&_h2]:text-ink [&_li]:ml-5 [&_li]:list-disc [&_li]:py-0.5 [&_strong]:text-ink">
+            {children}
+          </div>
         </div>
-        <p className="mt-10 text-xs text-zinc-500">
-          <Link className="underline" href="/privacy">Privacy</Link> · <Link className="underline" href="/terms">Terms</Link> ·{' '}
-          <Link className="underline" href="/">Home</Link> ·{' '}
-          <Link className="underline" href="/app">Open the app</Link>
-        </p>
-      </div>
-    </main>
+      </main>
+    </SiteFrame>
   );
 }

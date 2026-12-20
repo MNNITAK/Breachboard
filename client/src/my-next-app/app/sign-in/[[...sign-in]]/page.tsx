@@ -1,10 +1,10 @@
 import { SignIn } from '@clerk/nextjs';
-import { AuthShell } from '../../components/auth/AuthShell';
+import { AuthShell, lightClerkAppearance } from '../../components/auth/AuthShell';
 
 export default function SignInPage() {
   return (
     <AuthShell>
-      <SignIn />
+      <SignIn appearance={lightClerkAppearance} />
     </AuthShell>
   );
 }
