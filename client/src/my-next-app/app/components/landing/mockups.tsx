@@ -4,6 +4,7 @@
  * design. They are illustrations of the interface, not results of a real scan, and say so.
  */
 import type { ReactNode } from 'react';
+import { Boxes, Database, Globe, Server, ShieldCheck } from 'lucide-react';
 
 type Sev = 'Critical' | 'High' | 'Medium' | 'STRIDE' | 'ATT&CK';
 
@@ -45,57 +46,121 @@ const FINDINGS: { sev: Sev; id: string; title: string }[] = [
   { sev: 'ATT&CK', id: 'T1557', title: 'Man-in-the-Middle' },
 ];
 
-function CanvasSvg() {
-  // Drawn close to the size it is shown at (the canvas column is ~430-560px wide), so the
-  // text renders at 11-13px instead of being scaled down to ~7px.
-  const box = (x: number, y: number, w: number, title: string, sub: string, dot: string, selected = false) => (
-    <g>
-      <rect x={x} y={y} width={w} height={42} rx={7} fill="#fff" stroke={selected ? '#6d28d9' : '#d4d4d4'} strokeWidth={selected ? 1.5 : 1} />
-      <rect x={x + 8} y={y + 13} width={16} height={16} rx={4} fill={dot} fillOpacity={0.14} />
-      <circle cx={x + 16} cy={y + 21} r={3.5} fill={dot} />
-      <text x={x + 31} y={y + 19} fontSize={13} fontWeight={600} fill="#171717">{title}</text>
-      <text x={x + 31} y={y + 33} fontSize={11} fill="#6b6b6b">{sub}</text>
-    </g>
-  );
-  const zone = (x: number, y: number, w: number, h: number, label: string, color: string, fill: string) => (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx={8} fill={fill} stroke={color} strokeOpacity={0.55} strokeDasharray="4 3" />
-      <text x={x + 10} y={y + 18} fontSize={11} fontWeight={600} fill={color}>{label}</text>
-    </g>
-  );
-  const label = (x: number, y: number, text: string, bad = false) => (
-    <g>
-      <rect x={x - text.length * 3.05 - 6} y={y - 9} width={text.length * 6.1 + 12} height={17} rx={4} fill={bad ? '#fef2f2' : '#fff'} stroke={bad ? '#fca5a5' : '#e5e5e5'} />
-      <text x={x} y={y + 3.5} fontSize={10} textAnchor="middle" fill={bad ? '#b91c1c' : '#525252'} style={{ fontFamily: 'var(--font-mono)' }}>{text}</text>
-    </g>
-  );
+/*
+ * Example canvas, built from HTML so text renders at real sizes in the page fonts.
+ * Layout: x in % of the pane width, y in px. The connector SVG uses the same system
+ * (viewBox 0 0 100 H, preserveAspectRatio none, non-scaling strokes).
+ */
+const CANVAS_H = 300;
+
+type NodeSpec = { x: number; y: number; w: number; title: string; sub: string; Icon: typeof Server; tone: string; selected?: boolean; badge?: number };
+
+const NODES: NodeSpec[] = [
+  { x: 5, y: 77, w: 19, title: 'Browser', sub: 'Client', Icon: Globe, tone: 'bg-sky-50 text-sky-700 ring-sky-200' },
+  { x: 32.5, y: 77, w: 26, title: 'WAF', sub: 'App firewall', Icon: ShieldCheck, tone: 'bg-pink-50 text-pink-700 ring-pink-200' },
+  { x: 32.5, y: 197, w: 26, title: 'Web server', sub: 'Compute', Icon: Server, tone: 'bg-violet-50 text-violet-700 ring-violet-200', badge: 3 },
+  { x: 67, y: 77, w: 28.5, title: 'Orders API', sub: 'Kubernetes pod', Icon: Boxes, tone: 'bg-violet-50 text-violet-700 ring-violet-200' },
+  { x: 67, y: 197, w: 28.5, title: 'Customer DB', sub: 'MySQL', Icon: Database, tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200', selected: true, badge: 2 },
+];
+
+const ZONES = [
+  { x: 2, w: 25, label: 'Internet', id: 'internet', cls: 'border-amber-300 bg-amber-50/50 text-amber-800' },
+  { x: 29.5, w: 32, label: 'DMZ', id: 'dmz', cls: 'border-teal-300 bg-teal-50/50 text-teal-800' },
+  { x: 64, w: 34, label: 'Private subnet', id: 'private_subnet', cls: 'border-blue-300 bg-blue-50/50 text-blue-800' },
+];
+
+function Arrow({ x, y, dir, bad = false }: { x: number; y: number; dir: 'right' | 'down'; bad?: boolean }) {
+  const c = bad ? '#dc2626' : '#a3a3a3';
+  const style =
+    dir === 'right'
+      ? { left: `calc(${x}% - 6px)`, top: y - 4, borderLeft: `6px solid ${c}`, borderTop: '4px solid transparent', borderBottom: '4px solid transparent' }
+      : { left: `calc(${x}% - 4px)`, top: y - 6, borderTop: `6px solid ${c}`, borderLeft: '4px solid transparent', borderRight: '4px solid transparent' };
+  return <span aria-hidden="true" className="absolute h-0 w-0" style={style} />;
+}
+
+function Tag({ x, y, text, bad = false }: { x: number; y: number; text: string; bad?: boolean }) {
   return (
-    <svg viewBox="0 0 470 316" className="mx-auto block h-auto w-full max-w-[540px]" role="img" aria-labelledby="canvas-title">
-      <title id="canvas-title">
-        Example design: a browser on the Internet reaches a WAF and a web server in a DMZ, which call an orders API and a MySQL
-        database in a private subnet. The web server to database connection uses plaintext MySQL and is selected.
-      </title>
-      {zone(8, 20, 110, 284, 'Internet', '#b45309', '#fffbeb')}
-      {zone(130, 20, 150, 284, 'DMZ', '#0f766e', '#f0fdfa')}
-      {zone(292, 20, 170, 284, 'Private subnet', '#1d4ed8', '#eff6ff')}
-      <g fill="none" strokeWidth={1.25}>
-        <path d="M116,181 C128,181 128,101 140,101" stroke="#a3a3a3" />
-        <path d="M205,122 L205,200" stroke="#a3a3a3" />
-        <path d="M270,214 C286,214 286,101 302,101" stroke="#a3a3a3" />
-        <path d="M270,228 C286,228 286,251 302,251" stroke="#dc2626" strokeWidth={1.75} strokeDasharray="4 3" />
-      </g>
-      {box(14, 160, 102, 'Browser', 'Web browser', '#0284c7')}
-      {box(140, 80, 130, 'WAF', 'Web app firewall', '#db2777')}
-      {box(140, 200, 130, 'Web server', 'Compute', '#7c3aed')}
-      {box(302, 80, 150, 'Orders API', 'Kubernetes pod', '#7c3aed')}
-      {box(302, 230, 150, 'Customer DB', 'Relational DB (SQL)', '#059669', true)}
-      {label(128, 141, 'HTTPS')}
-      {label(205, 161, 'HTTPS')}
-      {label(286, 157, 'mTLS')}
-      {label(300, 288, 'MySQL (plaintext)', true)}
-      <circle cx={286} cy={240} r={7} fill="#dc2626" />
-      <text x={286} y={244} fontSize={10} fontWeight={700} textAnchor="middle" fill="#fff">!</text>
-    </svg>
+    <span
+      className={`${mono} absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-[4px] border px-1 py-px text-[10px] leading-[14px] ${
+        bad ? 'border-red-200 bg-red-50 text-red-700' : 'border-hair bg-white text-ink-2'
+      }`}
+      style={{ left: `${x}%`, top: y }}
+    >
+      {text}
+    </span>
+  );
+}
+
+function CanvasMock() {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-hair bg-white/90 px-3 py-2 text-[11px]">
+        <span className="text-ink-3">
+          checkout-service <span className="px-1 text-neutral-300">/</span> <span className="font-medium text-ink">Canvas</span>
+        </span>
+        <span className="flex items-center gap-2 text-ink-3">
+          <span>5 components · 4 connections</span>
+          <span className="rounded border border-hair bg-white px-1.5 py-px">100%</span>
+        </span>
+      </div>
+
+      <div className="relative mx-3 mt-3" style={{ height: CANVAS_H }} role="img" aria-label="Example design: a browser on the Internet reaches a WAF and a web server in a DMZ, which call an orders API over mTLS and a MySQL database over plaintext in a private subnet. The database is selected.">
+        {ZONES.map((z) => (
+          <div key={z.id} className={`absolute rounded-lg border border-dashed ${z.cls}`} style={{ left: `${z.x}%`, width: `${z.w}%`, top: 8, bottom: 0 }}>
+            <div className="flex items-center justify-between px-2.5 pt-2 text-[11px] font-semibold">
+              <span>{z.label}</span>
+            </div>
+          </div>
+        ))}
+
+        <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 100 ${CANVAS_H}`} preserveAspectRatio="none" aria-hidden="true">
+          <g fill="none" strokeWidth={1.25} vectorEffect="non-scaling-stroke">
+            <path d="M24,100 H32.5" stroke="#a3a3a3" vectorEffect="non-scaling-stroke" />
+            <path d="M45.5,123 V197" stroke="#a3a3a3" vectorEffect="non-scaling-stroke" />
+            <path d="M58.5,212 H62.8 V100 H67" stroke="#a3a3a3" vectorEffect="non-scaling-stroke" />
+            <path d="M58.5,228 H67" stroke="#dc2626" strokeWidth={1.75} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+          </g>
+        </svg>
+        <Arrow x={32.5} y={100} dir="right" />
+        <Arrow x={45.5} y={197} dir="down" />
+        <Arrow x={67} y={100} dir="right" />
+        <Arrow x={67} y={228} dir="right" bad />
+
+        <Tag x={28.2} y={100} text="HTTPS" />
+        <Tag x={45.5} y={160} text="HTTPS" />
+        <Tag x={62.8} y={156} text="mTLS" />
+        <Tag x={62.8} y={258} text="MySQL · plaintext" bad />
+
+        {NODES.map((n) => (
+          <div
+            key={n.title}
+            className={`absolute flex h-[46px] items-center gap-2 rounded-lg border bg-white px-2 shadow-[0_1px_2px_rgb(0_0_0/0.05)] ${
+              n.selected ? 'border-violet ring-2 ring-violet/20' : 'border-neutral-300'
+            }`}
+            style={{ left: `${n.x}%`, width: `${n.w}%`, top: n.y }}
+          >
+            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ring-1 ring-inset ${n.tone}`}>
+              <n.Icon className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate text-[12px] font-semibold text-ink">{n.title}</span>
+              <span className="block truncate text-[10.5px] text-ink-3">{n.sub}</span>
+            </span>
+            {n.badge ? (
+              <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-red-600 px-1 text-[9.5px] font-semibold text-white">
+                {n.badge}
+              </span>
+            ) : null}
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-auto flex items-center gap-4 px-3 py-2.5 text-[10.5px] text-ink-3">
+        <span className="flex items-center gap-1.5"><span className="h-px w-5 bg-neutral-400" /> encrypted</span>
+        <span className="flex items-center gap-1.5"><span className="w-5 border-t-[1.5px] border-dashed border-red-600" /> plaintext</span>
+        <span className="flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-red-600" /> findings on component</span>
+      </div>
+    </div>
   );
 }
 
@@ -147,8 +212,8 @@ export function AnalysisWindow() {
         </div>
 
         {/* Canvas */}
-        <div className="hidden border-r border-hair bg-[radial-gradient(#e7e5e4_1px,transparent_1px)] p-3 [background-size:14px_14px] lg:block">
-          <CanvasSvg />
+        <div className="hidden border-r border-hair bg-[radial-gradient(#e7e5e4_1px,transparent_1px)] [background-size:14px_14px] lg:block">
+          <CanvasMock />
         </div>
 
         {/* Details */}
