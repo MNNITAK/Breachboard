@@ -25,9 +25,20 @@ function withoutClerk(request: NextRequest) {
 }
 
 // Every response that passes through here carries the nonce-based CSP (lib/csp.ts).
+// API paths answer a signed-out caller with 401 JSON. auth.protect() would rewrite them to the
+// HTML not-found page with status 200, which clients can't tell apart from success.
+const isApi = createRouteMatcher(['/api(.*)', '/backend(.*)', '/lab(.*)']);
+
 export default clerkEnabled
   ? clerkMiddleware(async (auth, request) => {
-      if (!isPublic(request)) await auth.protect();
+      if (!isPublic(request)) {
+        if (isApi(request)) {
+          const { userId } = await auth();
+          if (!userId) return NextResponse.json({ error: 'Sign in to use this API' }, { status: 401 });
+        } else {
+          await auth.protect();
+        }
+      }
       return withCsp(request);
     })
   : withoutClerk;
