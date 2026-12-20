@@ -1,5 +1,5 @@
 # Optional LLM service (api/security_agent.py). Needs GROQ_API_KEY.
 -r requirements.txt
 langchain==0.3.13
-langgraph==0.2.60
+langgraph==1.3.4
 langchain-groq==0.2.1
