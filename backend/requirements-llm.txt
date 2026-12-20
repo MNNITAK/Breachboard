@@ -2,4 +2,4 @@
 -r requirements.txt
 langchain==0.3.13
 langgraph==0.2.60
-langchain-groq==0.2.1
+langchain-groq==1.2.1
