@@ -5,7 +5,7 @@ between the lists. Each entry under Fixed must name its test or check, the comma
 
 The product is described as: "Design-stage security analysis tool; results under independent validation."
 
-**Last updated:** 20 Dec 2026, end of Phase 1 (branch `fix/phase-1-infra`)
+**Last updated:** 20 Dec 2026, end of Phase 2 (branch `fix/phase-2-benchmark`, stacked on `fix/phase-1-infra`)
 
 **Deployment state:** Phase 1 code is committed and tested, but the website and the analysis API on Vercel have **not** been
 redeployed (production deploys need the owner's approval). The lab VM runs the 1.1/1.2 code (firewall, reaper, tmpfs),
@@ -52,7 +52,7 @@ All Phase 1 items are now under Fixed (1.1) or Partially fixed (1.2–1.8) above
 
 | Item | Audit ref | Status |
 |---|---|---|
-| Benchmark set (30+ designs, provisional labels), runner, frozen labels, baseline numbers | B1–B5 | Not started |
+| Benchmark set (30+ designs, provisional labels), runner, frozen labels, baseline numbers | B1–B5 | **Partially fixed.** Done: 31 designs in `benchmarks/designs/` (8 good, 10 bad, 4 breaches, 6 modern + air-gapped, empty, unconfigured), using only property keys and protocols from the web app's catalogue (validated by script). Labels frozen in `e93bddf`, hash `6fe6ac98…fd92` in `benchmarks/labels.lock` and `benchmarks/README.md`. Runner `benchmarks/run.py` (calls `POST /api/analyze` in-process); scoring tests `benchmarks/test_run.py` (8 passed: `python -m pytest benchmarks/test_run.py`). Baseline `benchmarks/results/2026-12-20-f1cff06.md`: recall critical/high **0.552** (localised 0.379), precision **0.073** (54 TP / 687 FP), severity within one level 0.87, **14 critical** and 54 high findings on good designs, findings per root cause mean 2.35 / max 6, 13 findings on the empty design, 6 critical/high claims on the unconfigured design. **Missing:** external review of every label (one author, an AI assistant); manual check of the Capital One DOJ complaint (bot-blocked) and the Target Senate report (HTTP 403), whose labels rest on unverified fetches; CI run not yet seen. |
 
 ### Phase 3: Rule engine
 
@@ -127,3 +127,6 @@ All Phase 1 items are now under Fixed (1.1) or Partially fixed (1.2–1.8) above
 | 20 Dec 2026, Phase 1 | The lab VM ran the Lab API on Debian's python3-fastapi 0.92 / starlette 0.26, which pip-audit cannot check. Now pinned in a venv (`docker-orchestrator/requirements.txt`); takes effect on the next lab deploy. | 1.3 (deploy) |
 | 20 Dec 2026, Phase 1 | `backend/requirements-llm.txt` (unused LangChain service) has 38 advisories. | Owner decision: delete it |
 | 20 Dec 2026, Phase 1 | The web proxy has no per-user request limit of its own; limits are enforced in the API and the lab API. Fine once the shared store exists; until then the API's limit is per Vercel instance. | 1.4 (owner: Upstash) |
+| 20 Dec 2026, Phase 2 | The component catalogue has no field for an application's software version or patch state (`application_server`, and most non-legacy types), so a design can't say "runs an unpatched framework". The Equifax design uses `web_server.patch_level` instead. | Phase 3 (3.1) or catalogue |
+| 20 Dec 2026, Phase 2 | The engine-v0 adapter committed in the freeze commit had a YAML syntax error in its description line; fixed in `f1cff06` (quoting only, no mapping changed) with a test that it parses and covers every rule id. | Fixed |
+| 20 Dec 2026, Phase 2 | pip-audit: pytest 8.4.2 (dev/test only, not deployed) has PYSEC-2026-1845, fixed in 9.0.3; `requirements-dev.txt` pins `<9`. | Owner: allow pytest 9 for tests |
