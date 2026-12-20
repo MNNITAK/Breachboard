@@ -1,5 +1,7 @@
 # InsightX
 
+**Live site: [breachboard.voidcraft.work](https://breachboard.voidcraft.work)** (the project is being renamed to Breachboard). Design-stage security analysis tool; results under independent validation.
+
 Draw your system's architecture, get a rule-based security assessment of it, and see a hardened version.
 
 InsightX is a web app with a drag-and-drop architecture canvas backed by a deterministic analysis API.
