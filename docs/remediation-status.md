@@ -11,14 +11,13 @@ The product is described as: "Design-stage security analysis tool; results under
 
 ## Fixed (with evidence)
 
-None yet. Phase 0 only prepares instructions and secret scanning, and secret scanning is not yet verified (see
-below).
+None yet. Secret scanning is verified locally but has not run in CI (see below).
 
 ## Partially fixed (what's missing)
 
 | Item | Done | Missing |
 |---|---|---|
-| 0.5 Secret scanning | Added `.gitleaks.toml` (defaults, plus 3 documented false-positive allowlists), `.pre-commit-config.yaml` (gitleaks v8.30.1 hook), and the CI job `gitleaks-changes` (scans each push or PR range; pinned, SHA-256-verified binary). Added `.github/workflows/secrets-history.yml` (weekly and manual full-history scan, expected to fail until 0.3). | **Not yet run.** gitleaks isn't installed on this Mac (no Homebrew), and downloading the binary needs the owner's approval. Still to show: (1) a planted fake key is caught (test-first), (2) the current repo tree is clean, (3) the full history reports exactly the known leaks. The CI jobs have not run either: the branch isn't pushed. |
+| 0.5 Secret scanning | `.gitleaks.toml` = gitleaks defaults + 2 rules the defaults lacked (`groq-api-key`, `mongodb-uri-with-password`) + 4 documented allowlists (secret-checker patterns, fake lab demo values, `YOUR_API_KEY` placeholders, placeholders in example env files and docs). Pre-commit hook (gitleaks v8.30.1); CI job `gitleaks-changes` (tests the config, then scans the push/PR range; pinned SHA-256-verified binary); weekly full-history workflow. **Verified locally, 20 Dec 2026** with gitleaks 8.30.1 darwin_arm64 (sha256 `b40ab0ae…a6a5`, matches the release): (1) `scripts/test-gitleaks-config.sh`: written first, failed 6 of 12 cases on the old config (missed Groq key in Markdown and both MongoDB URIs; flagged 4 known fakes); 12/12 pass after the fix. (2) Current tree (`git archive HEAD`, `gitleaks dir`): 0 findings. (3) Full history (`gitleaks git .`, 21 commits): exactly 6 findings, all known leaks: MongoDB URI `.env.local`; GitHub PAT `repo_check/.env`; old Groq key in `test_1/.env`, `test_1/agents/check_agent.py`, `backend/api/security_agent.py`, `backend/README.md`. | CI jobs haven't run (branch not pushed). Full-history scan stays red until 0.3 (history rewrite) is done. |
 
 ## Not fixed / out of scope (yet)
 
@@ -118,3 +117,4 @@ below).
 | 20 Dec 2026, audit | The UI's "real attacks" badge overclaims, because results don't depend on the design (E1). | Phase 5.2; could be relabelled earlier if the owner wants |
 | 20 Dec 2026, Phase 0 | The existing `secrets-scan` CI job (`git grep` for three patterns) overlaps with gitleaks. It's kept for now as a second net. | Review after 0.3 |
 | 20 Dec 2026, Phase 0 | The audit probes' API secret couldn't be read back from Vercel (sensitive variables are write-only), so the live API can't be checked end to end without a test credential. | Phase 1.5 (a test token flow would solve this) |
+| 20 Dec 2026, Phase 0 | Default gitleaks rules missed the leaked MongoDB URI entirely and the old Groq key in `backend/README.md`. A scanner with default settings would have reported this repo as partly clean. Fixed with two custom rules and a regression test. | Fixed in 0.5 |
