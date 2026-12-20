@@ -9,9 +9,9 @@ DOMAIN="${1:?usage: setup-lab-api.sh <domain>}"
 LAB=/opt/insightx-lab
 export DEBIAN_FRONTEND=noninteractive
 
-echo "--> Packages (Caddy, FastAPI, Uvicorn from Debian)"
+echo "--> Packages (Caddy, Python venv)"
 apt-get update -qq
-apt-get install -y -qq caddy python3-fastapi python3-uvicorn >/dev/null
+apt-get install -y -qq caddy python3-venv >/dev/null
 
 echo "--> Service user (in the docker group, no login shell)"
 id insightx-lab >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin insightx-lab
@@ -20,6 +20,10 @@ usermod -aG docker insightx-lab
 echo "--> Code"
 tar -xzf /tmp/lab-api.tar.gz -C "$LAB"
 for d in "$LAB"/docker-components/*/; do mkdir -p "$d/data"; chown insightx-lab: "$d/data"; done
+
+echo "--> Python dependencies, pinned (docker-orchestrator/requirements.txt), in $LAB/venv"
+[ -x "$LAB/venv/bin/python" ] || python3 -m venv "$LAB/venv"
+"$LAB/venv/bin/pip" install -q --disable-pip-version-check -r "$LAB/docker-orchestrator/requirements.txt"
 
 echo "--> Attacker image (runs each attack on the lab's internal network only)"
 docker build -q -t insightx/attacker "$LAB/docker-components/attacker" >/dev/null
@@ -79,7 +83,7 @@ User=insightx-lab
 Group=insightx-lab
 SupplementaryGroups=docker
 WorkingDirectory=$LAB/docker-orchestrator
-ExecStart=/usr/bin/python3 $LAB/docker-orchestrator/lab_reaper.py
+ExecStart=$LAB/venv/bin/python $LAB/docker-orchestrator/lab_reaper.py
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -129,7 +133,7 @@ WorkingDirectory=$LAB/docker-orchestrator
 EnvironmentFile=/etc/insightx-lab/lab-api.env
 # "+" runs as root: re-apply and verify the firewall every time the API starts.
 ExecStartPre=+/usr/local/sbin/breachboard-lab-firewall apply
-ExecStart=/usr/bin/python3 -m uvicorn lab_api:app --host 127.0.0.1 --port 8090 --no-server-header
+ExecStart=$LAB/venv/bin/python -m uvicorn lab_api:app --host 127.0.0.1 --port 8090 --no-server-header
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
