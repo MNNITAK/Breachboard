@@ -92,7 +92,7 @@ git filter-repo --invert-paths \
 
 # 2. Redact the values wherever else they appear
 cat > ../redact.txt <<'EOF'
-regex:mongodb\+srv://[^:/\s"'<>]+:[^@\s"'<>]+@==>mongodb+srv://REDACTED:REDACTED@
+regex:mongodb\+srv://[^:/\s"'<>]+:[^@\s"'<>]+@==>mongodb+srv://REDACTED@
 regex:ghp_[A-Za-z0-9]{36}==>ghp_REDACTED
 regex:github_pat_[A-Za-z0-9_]{40,}==>github_pat_REDACTED
 regex:gsk_[A-Za-z0-9]{40,}==>gsk_REDACTED
